@@ -119,14 +119,17 @@ spinner = Layer("spinner", (28, 28), (W / 2, 740)).frames(frame_names, fps=8)   
 
 [`examples/showcase.py`](examples/showcase.py) uses all of them. They follow what
 CAPlayground exports and what community wallpapers contain, and the preview draws them.
-On an iPhone SE (3rd gen), iOS 18.7, the showcase displayed its gradient, shapes, text,
-replicator, frame sequence, additive blend, border, rounded corners and animated blur.
+On an iPhone SE (3rd gen), iOS 18.7, the showcase displayed all of it: gradient, shapes,
+text, replicator, frame sequence, additive blend, border, rounded corners, animated blur
+and the 3D-tilted card. [`examples/mask.py`](examples/mask.py) confirmed masks and the
+colour matrix on the same phone. `CISepiaTone` has not been tried on a device.
+
 One thing the preview does not show: a layer tilted with `rotation_x` / `rotation_y`
 really leans back, and its far half disappears behind the layers at depth 0. Give the
-`TransformLayer` a `z=` larger than that depth (the showcase does; this fix has not been
-re-checked on a device). `LiquidGlass`, `CISepiaTone`, masks and the colour matrix have not been tried on a device;
-[`examples/mask.py`](examples/mask.py) is built so that a glance at the phone tells which of
-the last two works.
+`TransformLayer` a `z=` larger than that depth, as the showcase does.
+
+`LiquidGlass` needs iOS 26. On iOS 18.7 the wallpaper still loads and everything else
+is drawn, but the pane is simply absent; nobody has checked it on iOS 26 for this project.
 
 ## Gyro wallpapers (experimental)
 

@@ -116,12 +116,16 @@ spinner = Layer("spinner", (28, 28), (W / 2, 740)).frames(frame_names, fps=8)   
 
 [`examples/showcase.py`](examples/showcase.py) 把它们全用了一遍。这些写法来自
 CAPlayground 的导出逻辑和社区壁纸里的实例，预览也能画出来。在 iPhone SE 3、iOS 18.7
-上，这个示例的渐变、形状、文字、复制图层、序列帧、叠加混合、描边、圆角和模糊动画都
-显示出来了。有一点预览体现不出来：用 `rotation_x` / `rotation_y` 倾斜的图层是真的向后
-倒的，它靠后的一半会被深度为 0 的图层挡住。给 `TransformLayer` 设一个大于这段深度的
-`z=` 即可（示例里已经这样做，但这个修正还没有在真机上复查）。`LiquidGlass`、
-`CISepiaTone`、蒙版和颜色矩阵没有在真机上试过；[`examples/mask.py`](examples/mask.py)
-特意做成在手机上看一眼就能分辨后两者是否生效。
+上，这个示例的全部内容都正常显示：渐变、形状、文字、复制图层、序列帧、叠加混合、描边、
+圆角、模糊动画和 3D 倾斜的卡片。[`examples/mask.py`](examples/mask.py) 在同一台手机上
+确认了蒙版和颜色矩阵可用。`CISepiaTone` 没有在真机上试过。
+
+有一点预览体现不出来：用 `rotation_x` / `rotation_y` 倾斜的图层是真的向后倒的，它靠后
+的一半会被深度为 0 的图层挡住。给 `TransformLayer` 设一个大于这段深度的 `z=` 即可，
+示例里就是这样做的。
+
+`LiquidGlass` 需要 iOS 26。在 iOS 18.7 上壁纸仍能导入，其余内容照常显示，只是玻璃面板
+不出现；本项目还没有人在 iOS 26 上验证过它。
 
 ## 陀螺仪壁纸（实验性）
 
