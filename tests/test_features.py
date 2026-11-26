@@ -178,6 +178,11 @@ def test_apple_state_scheme(tmp_path):
     r = validate(out, strict=True)
     assert r.ok, r.text()
 
+    plain = str(tmp_path / "plain.tendies")
+    Wallpaper("Plain", device="iphone-se").save(plain)
+    wp.save(out, template=plain)                                              # the template's flag follows the scheme
+    assert Tendies(out).wallpapers[0].plist["appearanceAware"] is True
+
     wp2 = Wallpaper("Feat", device="iphone-se", appearance_aware=True)       # CAPlayground names, flag forced on
     wp2.background.add(l)
     wp2.background.state(l, "opacity", 1, 0.5, 0, dark=(0.8, 0.4, 0))

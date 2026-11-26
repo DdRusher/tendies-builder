@@ -94,7 +94,7 @@ class Wallpaper:
             d.scheme = self.states
         if template:
             files, wdir, names = _from_template(template)
-            if self.appearance_aware is not None:        # only touch the template's plist when asked to
+            if self.appearance_aware is not None or self.states == "apple":   # otherwise leave the template's plist alone
                 p = plistlib.loads(files[wdir + "/Wallpaper.plist"])
                 p["appearanceAware"] = self._aware()
                 files[wdir + "/Wallpaper.plist"] = plistlib.dumps(p)
