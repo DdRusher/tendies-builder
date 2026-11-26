@@ -52,3 +52,24 @@ tendies lint my.tendies
 prints decoded texture memory per bundle, the number of permanently running
 animations, and one line for each oversized image, off-screen group, heavy emitter or
 long frame sequence.
+
+## The newer layer types
+
+* **Gradient layers** are drawn by the GPU and need no texture at all: prefer them over
+  a full-screen gradient image. Animating `colors` is cheap.
+* **Shape layers** are rasterised on the CPU whenever the path or the stroke changes.
+  A `strokeEnd` transition is fine; a permanently looping one on a large, complex path
+  is not free.
+* **Filters** force an off-screen pass for the layer and everything below it. A blur is
+  the most expensive: if its radius never changes, blur the image file instead
+  (`tendies lint` reports this). Animate a blur only during state transitions, and on
+  as small a layer as possible.
+* **Blend modes** other than normal also need the layer to be composited separately.
+  One or two glows are fine; a screen full of them is not.
+* **Replicators** are the cheap way to get many copies: one layer tree, drawn N times.
+  `lint` warns when the number of drawn instances gets large.
+* **Frame sequences** keep every frame as a decoded texture (width x height x 4 bytes
+  each). 30 frames of 600 x 600 px are 43 MB. Keep sequences short and small, or use a
+  loop of ordinary property animations instead.
+* **Text layers** are rasterised once and then behave like an image.
+* **3D** (`TransformLayer` with perspective) costs nothing extra by itself.

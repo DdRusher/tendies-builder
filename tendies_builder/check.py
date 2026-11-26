@@ -108,7 +108,9 @@ def _validate_bundle(role, b, r, strict=False):
     states = b.states()
     apple_style = all(str(s).split(" ")[0] in ("Lock", "Home", "Sleep", "Locked", "Unlock") for s in states)
     split = set(states) == set(APPEARANCE_STATES)
-    if states and set(states) != set(STATES) and not split and (strict or not apple_style):
+    apple_full = bool(states) and len(states) in (12, 24) and all(
+        re.fullmatch(r"(Lock|Home|Sleep) (PortraitUp|PortraitDown|LandscapeLeft|LandscapeRight)( Light| Dark)?", str(s)) for s in states)
+    if states and set(states) != set(STATES) and not split and not apple_full and (strict or not apple_style):
         r.warnings.append("%s: states are %s (expected %s, or those with a Light/Dark suffix)"
                           % (role, sorted(states)[:4], list(STATES)))
     if split:
@@ -126,8 +128,14 @@ def _validate_bundle(role, b, r, strict=False):
             r.errors.append("%s: state targets unknown layer id %s" % (role, tid))
     trs = b.transitions()
     if strict:
-        if [(f, to) for f, to, _ in trs] != list(APPEARANCE_TRANSITIONS if split else TRANSITIONS):
-            r.warnings.append("%s: transition list is not the usual %d entries" % (role, 12 if split else 6))
+        if apple_full:
+            expected = [p for s in states for p in (("*", s), (s, "*"))]
+        elif not states and b.root.find(q("style")) is not None:
+            expected = []                                # gyro wallpapers have no states at all
+        else:
+            expected = list(APPEARANCE_TRANSITIONS if split else TRANSITIONS)
+        if [(f, to) for f, to, _ in trs] != expected:
+            r.warnings.append("%s: transition list is not the usual %d entries" % (role, len(expected)))
         for f, to, d in trs:
             miss = allk - set(d)
             if miss:
@@ -148,6 +156,17 @@ def _validate_bundle(role, b, r, strict=False):
             vals, kts = a.find(q("values")), a.find(q("keyTimes"))
             if vals is not None and kts is not None and len(kts) not in (len(vals), len(vals) + 1):
                 r.warnings.append("%s: layer %r has %d keyTimes for %d values" % (role, e.get("name"), len(kts), len(vals)))
+    style = b.root.find(q("style"))
+    if style is not None:                                # gyro wallpapers address layers by name
+        names = [e.get("name") for e, _ in layers]
+        n = 0
+        for d in style.iter(q("NSDictionary")):
+            ln = d.find(q("layerName"))
+            n += 1
+            if ln is not None and names.count(ln.get("value")) != 1:
+                (r.errors if strict else r.warnings).append(
+                    "%s: tilt/state entry refers to layer name %r, which exists %d times" % (role, ln.get("value"), names.count(ln.get("value"))))
+        r.info.append("  %s: gyro wallpaper with %d tilt/state entries" % (role, n))
     r.info.append("  %-10s %3d layers, %3d state properties, %3d assets" % (role, len(layers), len(allk), len(b.asset_refs())))
 
 
@@ -265,9 +284,26 @@ def lint(path) -> Report:
                         frames = len(vals) if vals is not None else 0
                         if frames > 60:
                             r.warnings.append("%s: layer %r plays %d image frames; every frame is a full decoded texture" % (role, name, frames))
-                # 5. filters are expensive when the content underneath animates
-                if e.find(q("filters")) is not None and e.find(q("animations")) is not None:
+                # 5. filters need an off-screen pass; a blur is the most expensive one
+                fl = e.find(q("filters"))
+                for f in (fl if fl is not None else ()):
+                    if f.get("filter") != "gaussianBlur" or f.get("enabled") in ("0", "false"):
+                        continue
+                    kp = "filters.%s.inputRadius" % (f.get("name") or "gaussianBlur")
+                    moving = any((e.get("id"), kp) in s for s in states.values()) or any(
+                        a.get("keyPath") == kp for a in (e.find(q("animations")) if e.find(q("animations")) is not None else ()))
+                    if moving:
+                        r.info.append("%s: layer %r animates a blur radius; this is re-rendered every frame of the change" % (role, name))
+                    elif _f(f.get("inputRadius")) > 0:
+                        r.warnings.append("%s: layer %r has a constant blur (radius %s); blurring the image file instead costs nothing at run time"
+                                          % (role, name, f.get("inputRadius")))
+                if fl is not None and e.find(q("animations")) is not None:
                     r.info.append("%s: layer %r combines filters with a looping animation" % (role, name))
+                # 6. replicators multiply everything below them
+                if strip(e.tag) == "CAReplicatorLayer":
+                    copies = _f(e.get("instanceCount"), 1) * max(1, sum(1 for x in e.iter() if x is not e and x.get("bounds")))
+                    if copies > 300:
+                        r.warnings.append("%s: replicator %r draws ~%d layer instances" % (role, name, copies))
         r.info.append("total: %.1f MB of decoded textures, %.0f KB of image files, %d looping animations"
                       % (total_mem / 1048576, total_bytes / 1024, total_anims))
         if total_mem > 150 * 1048576:

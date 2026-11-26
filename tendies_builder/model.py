@@ -24,6 +24,9 @@ TRANSITIONS = (("*", "Unlock"), ("Unlock", "*"), ("*", "Locked"), ("Locked", "*"
 APPEARANCES = ("Light", "Dark")
 #: state names of a document that distinguishes light and dark appearance (iOS 17+)
 APPEARANCE_STATES = tuple("%s %s" % (s, a) for a in APPEARANCES for s in STATES)
+#: Apple's own naming: Lock/Home/Sleep x orientation [x Light/Dark]
+APPLE_STATES = {"Locked": "Lock", "Unlock": "Home", "Sleep": "Sleep"}
+APPLE_ORIENTATIONS = ("PortraitUp", "LandscapeLeft", "PortraitDown", "LandscapeRight")
 APPEARANCE_TRANSITIONS = tuple((f if f == "*" else "%s %s" % (f, a), t if t == "*" else "%s %s" % (t, a))
                                for a in APPEARANCES for f, t in TRANSITIONS)
 
@@ -45,7 +48,24 @@ STATE_KEYPATHS = {
     "transform.scale.xy", "transform.scale.x", "transform.scale.y", "transform.rotation.z",
     "transform.translation.x", "transform.translation.y", "bounds.size.width", "bounds.size.height",
 }
-LOOP_KEYPATHS = STATE_KEYPATHS - {"hidden", "zPosition"}
+#: CAFilter name -> the input a single number controls
+FILTERS = {"gaussianBlur": "inputRadius", "colorSaturate": "inputAmount", "colorContrast": "inputAmount",
+           "colorBrightness": "inputAmount", "colorHueRotate": "inputAngle"}
+FILTER_KEYPATHS = {"filters.%s.%s" % kv for kv in FILTERS.items()}
+#: keyPaths whose values are colours ("r g b" / "r g b a") instead of numbers
+COLOR_KEYPATHS = {"backgroundColor", "fillColor", "strokeColor"}
+STATE_KEYPATHS |= {"transform.rotation.x", "transform.rotation.y", "borderWidth", "backgroundColor",
+                   "strokeStart", "strokeEnd", "lineWidth"} | FILTER_KEYPATHS
+LOOP_KEYPATHS = (STATE_KEYPATHS - {"hidden", "zPosition"}) | {"colors", "fillColor", "strokeColor"}
+
+#: friendly blend mode names -> compositingFilter names
+BLEND_MODES = {
+    "add": "plusL", "screen": "screenBlendMode", "multiply": "multiplyBlendMode", "overlay": "overlayBlendMode",
+    "lighten": "lightenBlendMode", "darken": "darkenBlendMode", "color-dodge": "colorDodgeBlendMode",
+    "color-burn": "colorBurnBlendMode", "soft-light": "softLightBlendMode", "hard-light": "hardLightBlendMode",
+    "difference": "differenceBlendMode", "exclusion": "exclusionBlendMode", "hue": "hueBlendMode",
+    "saturation": "saturationBlendMode", "color": "colorBlendMode", "luminosity": "luminosityBlendMode",
+}
 
 EMITTER_CELL_ATTRS = {
     "birthRate", "lifetime", "lifetimeRange", "velocity", "velocityRange", "emissionLongitude", "emissionLatitude",
@@ -65,6 +85,25 @@ def num(v) -> str:
 
 def typed(v):
     return ("integer" if abs(v - round(v)) < 1e-9 else "real"), num(v)
+
+
+def color_attrs(c) -> str:
+    """``"r g b"`` or ``"r g b a"`` -> the attributes CAML uses: value="r g b" [opacity="a"]."""
+    parts = str(c).split()
+    if len(parts) not in (3, 4):
+        raise ValueError("a colour is 'r g b' or 'r g b a' with components in 0..1, got %r" % (c,))
+    [float(x) for x in parts]
+    a = 'value="%s"' % " ".join(parts[:3])
+    if len(parts) == 4 and float(parts[3]) < 1:
+        a += ' opacity="%s"' % parts[3]
+    return a
+
+
+def value_xml(tag, v) -> str:
+    """``<tag type=... value=.../>`` for a number or a colour."""
+    if isinstance(v, str):
+        return '<%s type="CGColor" %s/>' % (tag, color_attrs(v))
+    return '<%s type="%s" value="%s"/>' % ((tag,) + typed(v))
 
 
 def bake_phase(key_times, values, phase):
@@ -185,6 +224,14 @@ class Loop:
             raise ValueError("unsupported loop keyPath %r (supported: %s)" % (key_path, sorted(LOOP_KEYPATHS)))
         if len(values) < 2:
             raise ValueError("a loop needs at least two values")
+        self.numeric = not isinstance(values[0], (str, list, tuple))
+        if (key_path in COLOR_KEYPATHS or key_path == "colors") == self.numeric:
+            raise ValueError("%s needs %s values" % (key_path, "colour" if self.numeric else "numeric"))
+        if not self.numeric:
+            if offset:
+                raise ValueError("offset= is only available for numeric loops")
+            for v in values:
+                [color_attrs(c) for c in ([v] if isinstance(v, str) else v)]
         if key_times is None:
             key_times = [i / (len(values) - 1) for i in range(len(values))]
         if len(key_times) != len(values) or key_times[0] != 0 or key_times[-1] != 1 or sorted(key_times) != list(key_times):
@@ -207,7 +254,34 @@ class Loop:
         o = [pad + head + a + ">", pad + "  <keyTimes>"]
         o += [pad + '    <%s value="%s"/>' % typed(k) for k in self.key_times]
         o += [pad + "  </keyTimes>", pad + "  <values>"]
-        o += [pad + '    <%s value="%s"/>' % typed(v) for v in self.values]
+        for v in self.values:
+            if self.numeric:
+                o.append(pad + '    <%s value="%s"/>' % typed(v))
+            elif isinstance(v, str):
+                o.append(pad + "    <CGColor %s/>" % color_attrs(v))
+            else:                                   # gradient "colors": one array of stops per keyframe
+                o.append(pad + "    <NSArray>" + "".join("<CGColor %s/>" % color_attrs(c) for c in v) + "</NSArray>")
+        o += [pad + "  </values>", pad + "</%s>" % tag]
+        return o
+
+
+class Frames:
+    """An image sequence played in a loop (what CAPlayground calls a video layer)."""
+
+    key_path = "contents"
+
+    def __init__(self, images, duration, autoreverses=False):
+        if len(images) < 2:
+            raise ValueError("a frame sequence needs at least two images")
+        self.images, self.duration, self.autoreverses = list(images), duration, autoreverses
+
+    def xml(self, index, pad):
+        tag = "animation" if index == 0 else "p"
+        head = "<animation " if index == 0 else '<p key="animation-%d" ' % index
+        o = [pad + head + 'type="CAKeyframeAnimation" calculationMode="linear" keyPath="contents" autoreverses="%d" '
+             'beginTime="1e-100" duration="%s" removedOnCompletion="0" repeatCount="inf" repeatDuration="0" speed="1" '
+             'timeOffset="0">' % (1 if self.autoreverses else 0, num(self.duration)), pad + "  <values>"]
+        o += [pad + '    <CGImage src="assets/%s"/>' % urllib.parse.quote(n) for n in self.images]
         o += [pad + "  </values>", pad + "</%s>" % tag]
         return o
 
@@ -221,18 +295,68 @@ class Layer:
     ``color`` is ``"r g b"`` or ``"r g b a"`` with components in 0..1.
     ``group_opacity=False`` writes ``allowsGroupOpacity="0"``, which avoids an
     off-screen render pass when the layer is translucent (see docs/PERFORMANCE.md).
+    ``border_width`` / ``border_color`` draw an outline, ``clip=True`` (masksToBounds)
+    cuts children off at the layer's (rounded) bounds.
+    ``blend`` is a blend mode: a key of :data:`BLEND_MODES` such as ``"add"`` or
+    ``"screen"``, or a raw compositingFilter name.
+    ``rotation_x`` / ``rotation_y`` (degrees) tilt the layer in 3D; they only look
+    three-dimensional below a :class:`TransformLayer` with ``perspective``.
     """
 
     tag = "CALayer"
+    contents_format = "RGBA8"
 
     def __init__(self, name, size, pos, image=None, opacity=1.0, scale=1.0, rotation=0.0, anchor=(0.5, 0.5),
-                 color=None, corner_radius=0.0, z=0.0, hidden=False, group_opacity=True, id=None):
+                 color=None, corner_radius=0.0, z=0.0, hidden=False, group_opacity=True, id=None,
+                 border_width=0.0, border_color=None, clip=False, blend=None, rotation_x=0.0, rotation_y=0.0):
         self.name, self.size, self.pos, self.image = name, tuple(size), tuple(pos), image
         self.opacity, self.scale, self.rotation, self.anchor = opacity, scale, rotation, tuple(anchor)
         self.color, self.corner_radius, self.z, self.hidden, self.group_opacity = color, corner_radius, z, hidden, group_opacity
         self.id = id
+        self.border_width, self.border_color, self.clip = border_width, border_color, clip
+        self.blend = BLEND_MODES.get(blend, blend)
+        self.rotation_x, self.rotation_y = rotation_x, rotation_y
+        if color:
+            color_attrs(color)
+        if border_color:
+            color_attrs(border_color)
         self.children: list[Layer] = []
         self.loops: list[Loop] = []
+        self.filters: list[tuple] = []
+
+    def filter(self, kind, value):
+        """Add a CAFilter: ``gaussianBlur`` (radius in points), ``colorSaturate``,
+        ``colorContrast``, ``colorBrightness`` (amounts; 1, 1 and 0 are neutral) or
+        ``colorHueRotate`` (radians). Filters need an off-screen pass and a blur is the
+        most expensive thing a wallpaper can do: blur the image file instead when the
+        radius never changes. Animate one with the keyPath ``filters.<kind>.<input>``.
+        """
+        if kind not in FILTERS:
+            raise ValueError("unsupported filter %r (supported: %s)" % (kind, sorted(FILTERS)))
+        if any(k == kind for k, _ in self.filters):
+            raise ValueError("%s already has a %s filter" % (self.name, kind))
+        self.filters.append((kind, value))
+        return self
+
+    def frames(self, images, duration=None, fps=None, autoreverses=False):
+        """Play asset images as a looping sequence. Give ``duration`` (seconds per
+        cycle) or ``fps``. Every frame is a full texture in memory - keep them few
+        and small (see docs/PERFORMANCE.md)."""
+        if (duration is None) == (fps is None):
+            raise ValueError("give either duration= or fps=")
+        if any(l.key_path == "contents" for l in self.loops):
+            raise ValueError("%s already has a frame sequence" % self.name)
+        self.loops.append(Frames(images, duration if duration is not None else len(images) / fps, autoreverses))
+        if self.image is None:
+            self.image = images[0]
+        return self
+
+    def images(self):
+        """Names of all assets this layer itself refers to."""
+        out = [self.image] if self.image else []
+        for lp in self.loops:
+            out += getattr(lp, "images", [])
+        return out + [c["image"] for c in getattr(self, "cells", [])]
 
     def add(self, *layers):
         self.children.extend(layers)
@@ -258,16 +382,26 @@ class Layer:
         a += ['allowsEdgeAntialiasing="1"', 'allowsGroupOpacity="%d"' % (1 if self.group_opacity else 0)]
         if self.anchor != (0.5, 0.5):
             a.append('anchorPoint="%s %s"' % (num(self.anchor[0]), num(self.anchor[1])))
-        a += ['bounds="0 0 %s %s"' % (num(self.size[0]), num(self.size[1])), 'contentsFormat="RGBA8"', 'cornerCurve="circular"']
+        if self.border_width:
+            a.append('borderWidth="%s"' % num(self.border_width))
+        a += ['bounds="0 0 %s %s"' % (num(self.size[0]), num(self.size[1])),
+              'contentsFormat="%s"' % self.contents_format, 'cornerCurve="circular"']
         if self.corner_radius:
             a.append('cornerRadius="%s"' % num(self.corner_radius))
-        a += ['hidden="%d"' % (1 if self.hidden else 0), 'name="%s"' % _esc(self.name)]
+        a.append('hidden="%d"' % (1 if self.hidden else 0))
+        if self.clip:
+            a.append('masksToBounds="1"')
+        a.append('name="%s"' % _esc(self.name))
         if self.opacity != 1.0:
             a.append('opacity="%s"' % num(self.opacity))
         a.append('position="%s %s"' % (num(self.pos[0]), num(self.pos[1])))
         tr = []
         if self.rotation:
             tr.append("rotate(%sdeg)" % num(self.rotation))
+        if self.rotation_y:
+            tr.append("rotate(%sdeg, 0, 1, 0)" % num(self.rotation_y))
+        if self.rotation_x:
+            tr.append("rotate(%sdeg, 1, 0, 0)" % num(self.rotation_x))
         if self.scale != 1.0:
             tr.append("scale(%s, %s, 1)" % (num(self.scale), num(self.scale)))
         if tr:
@@ -286,9 +420,19 @@ class Layer:
         p = "  " * ind
         o = [p + "<%s %s>" % (self.tag, " ".join(self._attrs()))]
         if self.color:
-            o.append(p + '  <backgroundColor value="%s"/>' % self.color)
+            o.append(p + "  <backgroundColor %s/>" % color_attrs(self.color))
+        if self.border_width and self.border_color:
+            o.append(p + "  <borderColor %s/>" % color_attrs(self.border_color))
         if self.image:
             o.append(p + '  <contents type="CGImage" src="assets/%s"/>' % urllib.parse.quote(self.image))
+        if self.blend:
+            o.append(p + '  <compositingFilter type="CAFilter" filter="%s" name="%s"/>' % (self.blend, self.blend))
+        if self.filters:
+            o.append(p + "  <filters>")
+            for kind, v in self.filters:
+                extra = ' inputQuality="default" inputHardEdges="0"' if kind == "gaussianBlur" else ""
+                o.append(p + '    <CAFilter filter="%s" name="%s" %s="%s"%s/>' % (kind, kind, FILTERS[kind], num(v), extra))
+            o.append(p + "  </filters>")
         o += self._extra_xml(p + "  ")
         if self.children:
             o.append(p + "  <sublayers>")
@@ -356,6 +500,7 @@ class Document:
     def __init__(self, width, height, bg=None):
         self.w, self.h, self.bg = width, height, bg
         self.layers: list[Layer] = []
+        self.scheme = "caplayground"                   # or "apple": Lock/Home/Sleep x orientation [x Light/Dark]
         self.overrides = {s: {} for s in STATES}       # state -> {(layer id, keyPath): value}
         self.dark = {s: {} for s in STATES}            # same, values that differ in dark appearance
         self.anims = {}                                # (layer id, keyPath) -> Spring | Basic
@@ -390,6 +535,11 @@ class Document:
             raise ValueError("unsupported state keyPath %r (supported: %s)" % (key_path, sorted(STATE_KEYPATHS)))
         if any(l.key_path == key_path for l in layer.loops):
             raise ValueError("%s: %s is already driven by a loop; put the loop on a child layer" % (layer.name, key_path))
+        for v in (locked, unlock, sleep) + tuple(dark or ()):
+            if (key_path in COLOR_KEYPATHS) != isinstance(v, str):
+                raise ValueError("%s needs %s values" % (key_path, "colour ('r g b')" if key_path in COLOR_KEYPATHS else "numeric"))
+            if isinstance(v, str):
+                color_attrs(v)
         if layer.id is None:
             self._n += 1
             layer.id = "#%d" % self._n
@@ -409,10 +559,23 @@ class Document:
 
     def state_table(self):
         """``[(state name, {(layer id, keyPath): value})]`` exactly as it is serialized."""
+        dark = {s: {**self.overrides[s], **self.dark[s]} for s in STATES}
+        if self.scheme == "apple":
+            out = []
+            for ap in (APPEARANCES if self.appearance_aware else ("",)):
+                for o in APPLE_ORIENTATIONS:
+                    for s in ("Sleep", "Locked", "Unlock"):
+                        out.append((" ".join(x for x in (APPLE_STATES[s], o, ap) if x), dark[s] if ap == "Dark" else self.overrides[s]))
+            return out
         if not self.appearance_aware:
             return [(s, self.overrides[s]) for s in STATES]
-        out = [("%s Light" % s, self.overrides[s]) for s in STATES]
-        return out + [("%s Dark" % s, {**self.overrides[s], **self.dark[s]}) for s in STATES]
+        return [("%s Light" % s, self.overrides[s]) for s in STATES] + [("%s Dark" % s, dark[s]) for s in STATES]
+
+    def transition_table(self):
+        """``[(fromState, toState)]`` exactly as it is serialized."""
+        if self.scheme == "apple":
+            return [p for s, _ in self.state_table() for p in (("*", s), (s, "*"))]
+        return list(APPEARANCE_TRANSITIONS if self.appearance_aware else TRANSITIONS)
 
     def walk(self):
         for l in self.layers:
@@ -424,17 +587,19 @@ class Document:
         if len(ids) != len(set(ids)):
             raise ValueError("duplicate layer ids")
         for l in self.walk():
-            imgs = [l.image] if l.image else []
-            imgs += [c["image"] for c in getattr(l, "cells", [])]
-            for im in imgs:
+            for im in l.images():
                 if im not in self.assets:
                     raise ValueError("layer %r uses unknown asset %r" % (l.name, im))
             for lp in l.loops:
                 if l.id and (l.id, lp.key_path) in self.overrides["Locked"]:
                     raise ValueError("%s: %s is driven by both a loop and a state" % (l.name, lp.key_path))
-        for tid, _ in self.overrides["Locked"]:
+        for tid, kp in self.overrides["Locked"]:
             if tid not in ids:
                 raise ValueError("state refers to layer %s which is not in this document" % tid)
+            if kp.startswith("filters."):
+                layer = next(l for l in self.walk() if l.id == tid)
+                if kp.split(".")[1] not in [k for k, _ in layer.filters]:
+                    raise ValueError("%s: state on %s but the layer has no such filter" % (layer.name, kp))
 
     def caml(self) -> str:
         self.check()
@@ -456,14 +621,14 @@ class Document:
                 o.append("        <elements>")
                 for (tid, kp), v in ov.items():
                     o += ['          <LKStateSetValue targetId="%s" keyPath="%s">' % (tid, kp),
-                          '            <value type="%s" value="%s"/>' % typed(v), "          </LKStateSetValue>"]
+                          "            " + value_xml("value", v), "          </LKStateSetValue>"]
                 o.append("        </elements>")
             else:
                 o.append("        <elements/>")
             o.append("      </LKState>")
         o += ["    </states>", "    <stateTransitions>"]
         keys = list(self.overrides["Locked"])
-        for f, t in (APPEARANCE_TRANSITIONS if self.appearance_aware else TRANSITIONS):
+        for f, t in self.transition_table():
             o.append('      <LKStateTransition fromState="%s" toState="%s">' % (f, t))
             if keys:
                 o.append("        <elements>")

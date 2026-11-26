@@ -1,9 +1,11 @@
 """tendies-builder: write, inspect, check and preview .tendies wallpapers for iOS PosterBoard."""
 from .archive import Tendies, pack, unpack
 from .check import lint, validate
-from .model import DEVICES, STATES, Basic, Document, Emitter, Layer, Loop, Spring
-from .wallpaper import Wallpaper
+from .layers import Gradient, Path, Replicator, Shape, Text, TransformLayer
+from .model import BLEND_MODES, DEVICES, FILTERS, STATES, Basic, Document, Emitter, Layer, Loop, Spring
+from .wallpaper import GyroWallpaper, Wallpaper
 
-__version__ = "0.2.0"
-__all__ = ["Wallpaper", "Document", "Layer", "Emitter", "Loop", "Spring", "Basic", "DEVICES", "STATES",
+__version__ = "0.3.0"
+__all__ = ["Wallpaper", "GyroWallpaper", "Document", "Layer", "Emitter", "Gradient", "Text", "Shape", "Path",
+           "Replicator", "TransformLayer", "Loop", "Spring", "Basic", "DEVICES", "STATES", "FILTERS", "BLEND_MODES",
            "Tendies", "pack", "unpack", "validate", "lint", "__version__"]

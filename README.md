@@ -74,6 +74,69 @@ written with the six states `Locked Light` ... `Sleep Dark`, the scheme CAPlaygr
 exports (iOS 17+). `tendies preview` renders both appearances. A state cannot swap a
 layer's image, so use two layers and cross-fade them. **Not confirmed on a device yet.**
 
+## More than images
+
+![Showcase example](docs/showcase.gif)
+
+```python
+from tendies_builder import Gradient, Shape, Path, Text, Replicator, TransformLayer
+
+sky = Gradient("sky", (W, H), (W / 2, H / 2), ["0.03 0.04 0.12", "0.32 0.14 0.33"])
+sky.loop("colors", [night, dusk, night], 24)                       # colours drift
+
+ring = Shape("ring", (200, 200), (W / 2, H / 2), Path.arc(100, 100, 98, -90, 270),
+             stroke="1 0.86 0.7", line_width=1.6, line_cap="round")
+bg.state(ring, "strokeEnd", 1, 1, 0)                               # draws itself on wake
+
+wave = Replicator("wave", (W, 20), (W / 2, 600), count=13, offset=(26, 0), delay=0.14)
+wave.add(dot)                                                      # one animated dot -> a wave
+
+card = Layer("card", (270, 84), (W / 2, 60), color="1 1 1 0.06", corner_radius=18,
+             border_width=1, border_color="1 0.86 0.7 0.55", clip=True, blend="screen")
+card.filter("gaussianBlur", 0)
+bg.state(card, "filters.gaussianBlur.inputRadius", 0, 9, 0)        # blurs on the home screen
+card.add(Text("title", (270, 26), (135, 34), "Hello", font_size=19))
+
+spinner = Layer("spinner", (28, 28), (W / 2, 740)).frames(frame_names, fps=8)   # image sequence
+```
+
+| | |
+| --- | --- |
+| `Gradient` | axial / radial / conic, optional `locations`, animatable `colors` |
+| `Shape` + `Path` | filled and stroked outlines; `Path.rect`, `.ellipse`, `.arc`, `.polygon` or `move/line/curve` |
+| `Text` | static text in an iOS font |
+| `Replicator` | repeats its children with an offset, rotation, fade and time delay per copy |
+| `TransformLayer` | keeps children in 3D; with `perspective=` the `rotation_x` / `rotation_y` of children look real |
+| `layer.filter(kind, value)` | `gaussianBlur`, `colorSaturate`, `colorContrast`, `colorBrightness`, `colorHueRotate`; animate via `filters.<kind>.<input>` |
+| `blend=` | `"add"`, `"screen"`, `"multiply"`, `"overlay"`, ... (see `BLEND_MODES`) |
+| `border_width=`, `border_color=`, `clip=` | outline, and cutting children at the (rounded) bounds |
+| `layer.frames(images, fps=)` | a looping image sequence |
+| colours in states and loops | `bg.state(l, "backgroundColor", "1 0 0", "0 0 1", "0 0 0")`, `l.loop("backgroundColor", [...], 6)` |
+
+[`examples/showcase.py`](examples/showcase.py) uses all of them. They follow what
+CAPlayground exports and what community wallpapers contain, and the preview draws them,
+but **none of these has been confirmed on a device by this project yet**.
+
+## Gyro wallpapers (experimental)
+
+`GyroWallpaper` writes the tilt-reactive wallpaper type: one layer tree with a
+`background` and a `floating` group, where `tilt()` maps the device tilt onto a layer
+property and `state()` gives a property one value per state.
+
+```python
+from tendies_builder import GyroWallpaper
+
+wp = GyroWallpaper("Depths", device="iphone")
+wp.floating.add(plane)
+wp.tilt(plane, "x", "position.x", W / 2 - 40, W / 2 + 40)      # slides when tilted left/right
+wp.state(plane, "opacity", 1.0, 0.6, 0.0)                      # Locked, Unlock, Sleep
+wp.save("depths.tendies")                                      # or template="a-gyro-wallpaper.tendies"
+```
+
+`tendies preview --tilt 0.5,-0.3` renders a tilted still and the GIF sweeps the tilt.
+See [`examples/gyro.py`](examples/gyro.py). The samples this is modelled on were made
+for recent iPhones; it is untested, and older iOS versions may not accept the type.
+
 ## Command line
 
 ```
@@ -82,6 +145,7 @@ tendies validate file.tendies [--strict]
 tendies lint     file.tendies           texture memory, off-screen groups, oversized images
 tendies preview  file.tendies -o out/   PNG per state and appearance (--clock adds a stand-in clock)
 tendies preview  file.tendies --gif a.gif                    Sleep → Locked → Unlock → Locked [→ dark]
+tendies preview  file.tendies --tilt 0.5,-0.3                gyro wallpapers: tilt of the device
 tendies unpack   file.tendies dir/      edit the CAML by hand ...
 tendies pack     dir/ file.tendies      ... and zip it again
 tendies new      my_wallpaper.py [--device iphone-se]
@@ -90,8 +154,10 @@ tendies new      my_wallpaper.py [--device iphone-se]
 Without installing: `python -m tendies_builder ...`.
 
 `inspect`, `validate`, `lint` and `preview` work on wallpapers made with other tools
-too. The preview renderer draws plain layers, images, colours, states, transitions and
-numeric keyframe loops; it lists what it skipped (particles, gradients, text, filters).
+too. The preview renderer draws image, colour, gradient, shape, text and replicator
+layers, borders, clipping, the common filters and blend modes, states, transitions,
+loops, frame sequences and gyro tilt. It is an approximation (fallback font for text,
+no perspective) and lists what it skipped, e.g. particles and colour-matrix filters.
 
 ## Concepts
 
@@ -104,6 +170,7 @@ numeric keyframe loops; it lists what it skipped (particles, gradients, text, fi
 | `doc.state(..., dark=(locked, unlock, sleep))` | different values in dark appearance |
 | `Spring`, `Spring.critical()`, `Basic` | how a state change animates; `delay=` staggers elements |
 | `Emitter` | particles (experimental; not drawn by the preview) |
+| `Wallpaper(states="apple")` | write Apple's state names (`Lock PortraitUp Light`, ...) instead of CAPlayground's |
 
 Rules the library enforces because the format requires them:
 
@@ -122,9 +189,9 @@ Screen sizes: `iphone-se` 375×667, `iphone` 390×844, `iphone-pro` 393×852,
 
 ## Not supported (yet)
 
-Gyro / parallax wallpapers, gradient, text, shape and replicator layers, filters,
-frame-sequence video. Apple's 24-state scheme (orientation × appearance) is read by
-`inspect`, `validate` and `preview` but not written.
+Page-swipe effects (no mechanism for them is known), masks, mesh transforms, backdrop
+("liquid glass") layers, colour-matrix filters, text that shows live data, and
+importing a video file directly (convert it to frames first, e.g. with ffmpeg).
 
 ## Development
 

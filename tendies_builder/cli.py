@@ -120,7 +120,12 @@ def cmd_preview(a):
                                       appearance=a.appearance)
         print("%s (%d frames)" % (out, n))
     else:
-        out, skipped = preview.stills(a.file, a.out, t=a.time, scale=a.scale, clock=a.clock)
+        try:
+            tilt = tuple(float(x) for x in a.tilt.split(","))
+            assert len(tilt) == 2
+        except (ValueError, AssertionError):
+            raise SystemExit("--tilt needs two numbers between -1 and 1, e.g. --tilt 0.5,-0.3")
+        out, skipped = preview.stills(a.file, a.out, t=a.time, scale=a.scale, clock=a.clock, tilt=tilt)
         print("\n".join(out))
     if skipped:
         print("not drawn by the preview renderer: " + ", ".join(sorted(skipped)))
@@ -184,6 +189,7 @@ def main(argv=None):
     s.add_argument("--fps", type=int, default=15)
     s.add_argument("--clock", action="store_true", help="draw a stand-in lock screen clock on stills")
     s.add_argument("--no-clock", action="store_true", help="omit the stand-in clock in the GIF")
+    s.add_argument("--tilt", default="0,0", metavar="X,Y", help="stills of gyro wallpapers: device tilt, each -1..1")
     s.add_argument("--appearance", choices=("light", "dark"),
                    help="GIF: show only this appearance (default: light, then dark if the wallpaper has both)")
     s.set_defaults(fn=cmd_preview)

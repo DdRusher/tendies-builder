@@ -120,6 +120,41 @@ essential key is `rootDocument = main.caml`), `assetManifest.caml` and `assets/`
 * Other layer classes seen in the wild: `CAEmitterLayer` (frequent), `CAShapeLayer`,
   `CAGradientLayer`, `CATextLayer`, `CAReplicatorLayer`, `CATransformLayer`.
 
+### Layer types
+
+| element | extra attributes and children |
+| --- | --- |
+| `CAGradientLayer` | `startPoint`, `endPoint` (unit space); `<colors>` of `<CGColor value="r g b" [opacity="a"]/>`; optional `<locations>` of `<real>`; `<type value="radial"/>` or `conic` (axial when absent) |
+| `CAShapeLayer` | `path` in postfix notation — `x y m`, `x y l`, `x1 y1 x2 y2 x y c`, `h`; `lineWidth`, `lineCap`, `strokeStart`, `strokeEnd`; `<fillColor>`, `<strokeColor>` (the fill is opaque black when absent) |
+| `CATextLayer` | `fontSize`, `foregroundColor`, `alignmentMode`, `wrapped`, `resizingMode="auto"`, `contentsFormat="AutomaticAppKit"`; `<font type="string" value="SFProText-Regular"/>`, `<string type="string" value="..."/>` |
+| `CAReplicatorLayer` | `instanceCount`, `instanceDelay`, `instanceTransform="translate(x, y, 0) rotate(Ndeg)"`, `instanceAlphaOffset`, `instanceColor="1 1 1"` |
+| `CATransformLayer` | a 3D container; `sublayerTransform="perspective(500)"` |
+| `CAEmitterLayer` | `emitterPosition`, `emitterSize`, `emitterShape`, `<emitterCells>` of `CAEmitterCell` |
+
+Any layer can also carry:
+
+```xml
+<CALayer borderWidth="1" masksToBounds="1" transform="rotate(10deg) rotate(-10deg, 0, 1, 0) rotate(20deg, 1, 0, 0)" ...>
+  <backgroundColor value="1 1 1" opacity="0.06"/>
+  <borderColor value="1 0.86 0.7" opacity="0.55"/>
+  <compositingFilter type="CAFilter" filter="screenBlendMode" name="screenBlendMode"/>
+  <filters>
+    <CAFilter filter="gaussianBlur" name="gaussianBlur" inputRadius="9" inputQuality="default" inputHardEdges="0"/>
+    <CAFilter filter="colorSaturate" name="colorSaturate" inputAmount="1.5"/>
+  </filters>
+</CALayer>
+```
+
+* Colours are `value="r g b"` plus an optional `opacity`, either as an attribute pair
+  on a child element (as above) or, without alpha, as a plain attribute.
+* Blend modes seen in the wild: `plusL` (additive), `screenBlendMode`,
+  `overlayBlendMode`, `colorBlendMode`, `lightenBlendMode`, `linearBurnBlendMode`,
+  `sourceAtop`. CAPlayground offers the full CSS-like list (`multiplyBlendMode`, ...).
+* Filters seen in the wild: `gaussianBlur` (`inputRadius`), `colorSaturate`,
+  `colorContrast`, `colorBrightness` (`inputAmount`), `colorHueRotate` (`inputAngle`,
+  radians), `colorMatrix` (`inputColorMatrix`). A filter input is addressed as
+  `filters.<name>.<input>` in states and animations.
+
 ### Looping animations
 
 ```xml
@@ -141,7 +176,11 @@ essential key is `rootDocument = main.caml`), `assetManifest.caml` and `assets/`
   Two equal key times express a jump.
 * `timeOffset` on these entries is rare, so this project shifts the phase of a loop by
   rewriting its keyframes instead.
-* `keyPath="contents"` with `<CGImage src=.../>` values plays image sequences.
+* `keyPath="contents"` with `<CGImage src=.../>` values plays image sequences. This is
+  how CAPlayground exports a video: one image per frame, `calculationMode="linear"`,
+  no keyTimes.
+* `keyPath="backgroundColor"` takes `<CGColor/>` values; `keyPath="colors"` on a
+  gradient takes one `<NSArray>` of `<CGColor/>` per keyframe.
 
 ### States
 
@@ -227,7 +266,60 @@ This project writes the first scheme and reads both:
 * `duration` is how long the animation runs, not how long the spring needs. A spring
   that has not settled by then is cut off. Critical damping is `2·√(stiffness·mass)`.
 
-## 4. Sources
+## 4. Gyro wallpapers ("ParameterizedCA")
+
+A second wallpaper type reacts to tilting the device. It differs in three places.
+
+`Wallpaper.plist`:
+
+```
+assets.lockAndHome.default = { assetFileName = "wallpaper.ca"; type = "ParameterizedCA"; identifier; name }
+logicalScreenClass = "any"; wantsDeviceMotion = true; contentVersion = 1.07; version = 6
+preferredProminentColor = { default = "#FFFFFF" }; preferredTitleColor = ( "#FFFFFF02" )
+```
+
+One bundle instead of three, and (in the samples) `versions/0/` instead of `versions/1/`.
+
+`main.caml`: the root is **not** flipped (y points up) and measured in device pixels.
+It has no states. Its children are the groups `BACKGROUND` and `FLOATING`
+(`CATransformLayer`), and a `<style>` dictionary replaces states and transitions:
+
+```xml
+<style>
+  <wallpaperBackgroundAssetNames type="NSArray"/>
+  <wallpaperFloatingAssetNames type="NSArray"/>
+  <wallpaperParallaxGroups type="NSArray">
+    <NSDictionary>                       <!-- device tilt -> a layer property -->
+      <axis type="string" value="x"/>    <!-- x: left/right, y: up/down -->
+      <image type="string" value="null"/>
+      <keyPath type="string" value="position.x"/>
+      <layerName type="string" value="plane"/>
+      <mapMaxTo type="real" value="235"/>
+      <mapMinTo type="real" value="155"/>
+      <view type="string" value="Floating"/>   <!-- the group the layer lives in -->
+    </NSDictionary>
+  </wallpaperParallaxGroups>
+  <wallpaperPropertyGroups type="NSArray">
+    <NSDictionary>                       <!-- one value per state -->
+      <image type="null"/>
+      <keyPath type="string" value="opacity"/>
+      <layerName type="string" value="plane"/>
+      <v_home type="real" value="0.6"/> <v_lock type="integer" value="1"/> <v_sleep type="integer" value="0"/>
+      <view type="string" value="Floating"/>
+    </NSDictionary>
+  </wallpaperPropertyGroups>
+</style>
+```
+
+* Layers are addressed by **name**, so names must be unique.
+* Tilt key paths CAPlayground offers: `position.x/.y`, `transform.translation.x/.y`,
+  `transform.rotation.x/.y/.z`, `opacity`.
+* This project puts one ordinary layer inside each group that restores points and a
+  top-left origin (`geometryFlipped="1"`, `transform="scale(3, 3, 1)"`), so the same
+  coordinates work in both wallpaper types.
+* Which iOS versions accept the type is not known to this project.
+
+## 5. Sources
 
 * Nugget (`src/tweaks/posterboard`), AGPL-3.0 — how archives are installed
 * CAPlayground (`apps/web/lib/ca`, editor canvas code, docs), CC BY-NC-SA 4.0 — export

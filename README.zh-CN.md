@@ -72,6 +72,69 @@ bg.state(scene, "transform.scale.xy", 1.0, 1.5, 0.7)      # 两种外观相同
 `tendies preview` 会把两种外观都渲染出来。状态不能更换图层的图片，需要两个图层交叉
 淡入淡出。**这一功能还没有在真机上确认过。**
 
+## 不只是图片
+
+![Showcase 示例](docs/showcase.gif)
+
+```python
+from tendies_builder import Gradient, Shape, Path, Text, Replicator, TransformLayer
+
+sky = Gradient("sky", (W, H), (W / 2, H / 2), ["0.03 0.04 0.12", "0.32 0.14 0.33"])
+sky.loop("colors", [night, dusk, night], 24)                       # 颜色缓慢变化
+
+ring = Shape("ring", (200, 200), (W / 2, H / 2), Path.arc(100, 100, 98, -90, 270),
+             stroke="1 0.86 0.7", line_width=1.6, line_cap="round")
+bg.state(ring, "strokeEnd", 1, 1, 0)                               # 亮屏时线条自己画出来
+
+wave = Replicator("wave", (W, 20), (W / 2, 600), count=13, offset=(26, 0), delay=0.14)
+wave.add(dot)                                                      # 一个会动的点变成一排波浪
+
+card = Layer("card", (270, 84), (W / 2, 60), color="1 1 1 0.06", corner_radius=18,
+             border_width=1, border_color="1 0.86 0.7 0.55", clip=True, blend="screen")
+card.filter("gaussianBlur", 0)
+bg.state(card, "filters.gaussianBlur.inputRadius", 0, 9, 0)        # 回到主屏时变模糊
+card.add(Text("title", (270, 26), (135, 34), "Hello", font_size=19))
+
+spinner = Layer("spinner", (28, 28), (W / 2, 740)).frames(frame_names, fps=8)   # 序列帧
+```
+
+| | |
+| --- | --- |
+| `Gradient` | 线性 / 径向 / 锥形渐变，可设 `locations`，颜色可做循环动画 |
+| `Shape` + `Path` | 填充和描边的矢量形状；`Path.rect`、`.ellipse`、`.arc`、`.polygon` 或 `move/line/curve` |
+| `Text` | 静态文字，使用 iOS 自带字体 |
+| `Replicator` | 把子图层重复多份，每份可以有位移、旋转、渐隐和时间延迟 |
+| `TransformLayer` | 让子图层保持在 3D 空间里；配合 `perspective=`，子图层的 `rotation_x` / `rotation_y` 才有立体感 |
+| `layer.filter(种类, 数值)` | `gaussianBlur`、`colorSaturate`、`colorContrast`、`colorBrightness`、`colorHueRotate`；用 `filters.<种类>.<参数>` 做动画 |
+| `blend=` | `"add"`、`"screen"`、`"multiply"`、`"overlay"` 等（见 `BLEND_MODES`） |
+| `border_width=`、`border_color=`、`clip=` | 描边，以及按（圆角）边界裁剪子图层 |
+| `layer.frames(图片列表, fps=)` | 循环播放的序列帧 |
+| 状态和循环里的颜色 | `bg.state(l, "backgroundColor", "1 0 0", "0 0 1", "0 0 0")`、`l.loop("backgroundColor", [...], 6)` |
+
+[`examples/showcase.py`](examples/showcase.py) 把它们全用了一遍。这些写法来自
+CAPlayground 的导出逻辑和社区壁纸里的实例，预览也能画出来，但**本项目还没有在真机上
+逐一确认过**。
+
+## 陀螺仪壁纸（实验性）
+
+`GyroWallpaper` 生成会随手机倾斜而动的那种壁纸：只有一棵图层树，分 `background` 和
+`floating` 两组；`tilt()` 把倾斜角度映射到图层属性上，`state()` 给属性在三个状态下各
+设一个值。
+
+```python
+from tendies_builder import GyroWallpaper
+
+wp = GyroWallpaper("Depths", device="iphone")
+wp.floating.add(plane)
+wp.tilt(plane, "x", "position.x", W / 2 - 40, W / 2 + 40)      # 左右倾斜时横向滑动
+wp.state(plane, "opacity", 1.0, 0.6, 0.0)                      # 锁屏、主屏、息屏
+wp.save("depths.tendies")                                      # 或 template="某个陀螺仪壁纸.tendies"
+```
+
+`tendies preview --tilt 0.5,-0.3` 可以渲染倾斜后的画面，GIF 会自动摆动倾斜角度。完整
+例子见 [`examples/gyro.py`](examples/gyro.py)。参考的样本都是为较新的 iPhone 制作的；
+这一功能未经真机测试，旧版 iOS 可能不接受这种壁纸类型。
+
 ## 命令行
 
 ```
@@ -80,6 +143,7 @@ tendies validate file.tendies [--strict]  校验结构
 tendies lint     file.tendies           性能检查：贴图内存、离屏渲染、过大的图片
 tendies preview  file.tendies -o out/   每个状态、每种外观渲染一张 PNG（--clock 加一个示意时钟）
 tendies preview  file.tendies --gif a.gif   渲染动图：息屏 → 锁屏 → 主屏 → 锁屏（有深色状态时接着演示深色）
+tendies preview  file.tendies --tilt 0.5,-0.3   陀螺仪壁纸：指定手机倾斜角度
 tendies unpack   file.tendies dir/      解包，手动改 CAML
 tendies pack     dir/ file.tendies      重新打包
 tendies new      my_wallpaper.py [--device iphone-se]
@@ -88,8 +152,9 @@ tendies new      my_wallpaper.py [--device iphone-se]
 不安装也能用：`python -m tendies_builder ...`。
 
 `inspect`、`validate`、`lint`、`preview` 对其他工具做的壁纸同样有效。预览渲染器支持
-普通图层、图片、纯色、状态、过渡动画和数值关键帧循环；粒子、渐变、文字、滤镜会被
-跳过，并在输出里列出来。
+图片、纯色、渐变、形状、文字、复制图层、描边、裁剪、常用滤镜和混合模式、状态、过渡、
+循环动画、序列帧和陀螺仪倾斜。它只是近似（文字用替代字体，3D 没有透视），没画出来的
+东西（例如粒子、颜色矩阵滤镜）会在输出里列出。
 
 ## 基本概念
 
@@ -102,6 +167,7 @@ tendies new      my_wallpaper.py [--device iphone-se]
 | `doc.state(..., dark=(锁屏值, 主屏值, 息屏值))` | 深色外观下使用另一组值 |
 | `Spring`、`Spring.critical()`、`Basic` | 过渡动画的方式；`delay=` 可以让元素错开启动 |
 | `Emitter` | 粒子（实验性，预览不绘制） |
+| `Wallpaper(states="apple")` | 改用苹果的状态命名（`Lock PortraitUp Light` 等），而不是 CAPlayground 的 |
 
 库会强制执行的几条格式规则：
 
@@ -120,8 +186,9 @@ tendies new      my_wallpaper.py [--device iphone-se]
 
 ## 暂不支持
 
-陀螺仪视差壁纸、渐变/文字/形状/复制图层、滤镜、序列帧视频。苹果自带壁纸那种 24 个
-状态（方向 × 外观）的写法可以被 `inspect`、`validate`、`preview` 读取，但不会写出。
+翻页特效（目前不知道有任何实现机制）、蒙版、网格变形、背景模糊（"液态玻璃"）图层、
+颜色矩阵滤镜、显示实时数据的文字，以及直接导入视频文件（请先用 ffmpeg 等工具拆成
+图片帧）。
 
 ## 开发
 
