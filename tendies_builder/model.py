@@ -5,7 +5,8 @@ what PosterBoard's CollectionsPoster extension loads:
 
 * root layer: ``bounds`` = screen size in points, ``geometryFlipped="1"`` (y grows
   downwards, origin top-left), ``position`` = centre
-* exactly three states: ``Locked`` / ``Unlock`` / ``Sleep``
+* exactly three states: ``Locked`` / ``Unlock`` / ``Sleep`` - or, when a document uses
+  ``dark=`` values, the six states ``Locked Light`` ... ``Sleep Dark``
 * a (layer, keyPath) pair overridden in one state must be overridden in all three,
   otherwise the transition does not animate
 * six ``LKStateTransition`` entries, one ``LKStateTransitionElement`` per override
@@ -20,6 +21,11 @@ import urllib.parse
 NS = "http://www.apple.com/CoreAnimation/1.0"
 STATES = ("Locked", "Unlock", "Sleep")
 TRANSITIONS = (("*", "Unlock"), ("Unlock", "*"), ("*", "Locked"), ("Locked", "*"), ("*", "Sleep"), ("Sleep", "*"))
+APPEARANCES = ("Light", "Dark")
+#: state names of a document that distinguishes light and dark appearance (iOS 17+)
+APPEARANCE_STATES = tuple("%s %s" % (s, a) for a in APPEARANCES for s in STATES)
+APPEARANCE_TRANSITIONS = tuple((f if f == "*" else "%s %s" % (f, a), t if t == "*" else "%s %s" % (t, a))
+                               for a in APPEARANCES for f, t in TRANSITIONS)
 
 #: logical screen sizes in points, and the "logicalScreenClass" string PosterBoard uses
 DEVICES = {
@@ -351,6 +357,7 @@ class Document:
         self.w, self.h, self.bg = width, height, bg
         self.layers: list[Layer] = []
         self.overrides = {s: {} for s in STATES}       # state -> {(layer id, keyPath): value}
+        self.dark = {s: {} for s in STATES}            # same, values that differ in dark appearance
         self.anims = {}                                # (layer id, keyPath) -> Spring | Basic
         self.transition = Spring()                     # default for this document
         self.assets: dict[str, bytes] = {}
@@ -367,8 +374,18 @@ class Document:
         self.assets[name] = data
         return name
 
-    def state(self, layer, key_path, locked, unlock, sleep, transition=None):
-        """Give one property of a layer a value in each of the three states."""
+    def state(self, layer, key_path, locked, unlock, sleep, transition=None, dark=None):
+        """Give one property of a layer a value in each of the three states.
+
+        ``dark=(locked, unlock, sleep)`` gives different values while the phone is in
+        dark appearance; the three positional values are then the light ones. Using
+        ``dark=`` anywhere turns the document into a six-state one (``Locked Light``,
+        ``Locked Dark``, ...), which needs iOS 17 or later.
+        """
+        if dark is not None:
+            dark = tuple(dark)
+            if len(dark) != 3:
+                raise ValueError("dark= needs three values: (locked, unlock, sleep)")
         if key_path not in STATE_KEYPATHS:
             raise ValueError("unsupported state keyPath %r (supported: %s)" % (key_path, sorted(STATE_KEYPATHS)))
         if any(l.key_path == key_path for l in layer.loops):
@@ -376,10 +393,26 @@ class Document:
         if layer.id is None:
             self._n += 1
             layer.id = "#%d" % self._n
-        for s, v in zip(STATES, (locked, unlock, sleep)):
+        for i, (s, v) in enumerate(zip(STATES, (locked, unlock, sleep))):
             self.overrides[s][(layer.id, key_path)] = v
+            if dark is not None:
+                self.dark[s][(layer.id, key_path)] = dark[i]
+            else:
+                self.dark[s].pop((layer.id, key_path), None)
         if transition is not None:
             self.anims[(layer.id, key_path)] = transition
+
+    @property
+    def appearance_aware(self):
+        """True when any state value differs between light and dark appearance."""
+        return any(self.dark[s] for s in STATES)
+
+    def state_table(self):
+        """``[(state name, {(layer id, keyPath): value})]`` exactly as it is serialized."""
+        if not self.appearance_aware:
+            return [(s, self.overrides[s]) for s in STATES]
+        out = [("%s Light" % s, self.overrides[s]) for s in STATES]
+        return out + [("%s Dark" % s, {**self.overrides[s], **self.dark[s]}) for s in STATES]
 
     def walk(self):
         for l in self.layers:
@@ -417,8 +450,7 @@ class Document:
                 o += l.xml(3)
             o.append("    </sublayers>")
         o += ["    <scriptComponents/>", "    <states>"]
-        for s in STATES:
-            ov = self.overrides[s]
+        for s, ov in self.state_table():
             o.append('      <LKState name="%s">' % s)
             if ov:
                 o.append("        <elements>")
@@ -431,7 +463,7 @@ class Document:
             o.append("      </LKState>")
         o += ["    </states>", "    <stateTransitions>"]
         keys = list(self.overrides["Locked"])
-        for f, t in TRANSITIONS:
+        for f, t in (APPEARANCE_TRANSITIONS if self.appearance_aware else TRANSITIONS):
             o.append('      <LKStateTransition fromState="%s" toState="%s">' % (f, t))
             if keys:
                 o.append("        <elements>")

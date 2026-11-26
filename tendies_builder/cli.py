@@ -116,7 +116,8 @@ def cmd_preview(a):
     except ImportError:
         raise SystemExit("preview needs Pillow and NumPy:  pip install pillow numpy")
     if a.gif:
-        out, n, skipped = preview.gif(a.file, a.gif, fps=a.fps, scale=a.scale or 1, clock=not a.no_clock)
+        out, n, skipped = preview.gif(a.file, a.gif, fps=a.fps, scale=a.scale or 1, clock=not a.no_clock,
+                                      appearance=a.appearance)
         print("%s (%d frames)" % (out, n))
     else:
         out, skipped = preview.stills(a.file, a.out, t=a.time, scale=a.scale, clock=a.clock)
@@ -183,6 +184,8 @@ def main(argv=None):
     s.add_argument("--fps", type=int, default=15)
     s.add_argument("--clock", action="store_true", help="draw a stand-in lock screen clock on stills")
     s.add_argument("--no-clock", action="store_true", help="omit the stand-in clock in the GIF")
+    s.add_argument("--appearance", choices=("light", "dark"),
+                   help="GIF: show only this appearance (default: light, then dark if the wallpaper has both)")
     s.set_defaults(fn=cmd_preview)
 
     s = sub.add_parser("unpack", help="extract an archive into a folder")

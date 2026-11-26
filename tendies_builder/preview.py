@@ -52,6 +52,27 @@ class Renderer:
         self._states = {b.role: b.states() for b in self.bundles}
         self._trans = {b.role: b.transitions() for b in self.bundles}
 
+    @property
+    def has_appearance(self):
+        """True when a bundle has separate states for light and dark appearance."""
+        for b in self.bundles:
+            st = self._states[b.role]
+            for n in st:
+                if str(n).endswith(" Dark") and st.get(str(n)[:-5] + " Light") != st[n]:
+                    return True
+        return False
+
+    def _resolve(self, bundle, state, appearance):
+        """Map Locked/Unlock/Sleep to the name this bundle uses (CAPlayground or Apple style)."""
+        names = self._states[bundle.role]
+        suf = "Dark" if str(appearance).lower() == "dark" else "Light"
+        apple = {"Locked": "Lock", "Unlock": "Home"}.get(state, state)
+        for c in (state, "%s %s" % (state, suf), "%s PortraitUp %s" % (apple, suf), "%s PortraitUp" % apple,
+                  "Unlocked" if state == "Unlock" else state):
+            if c in names:
+                return c
+        return state
+
     # ------------------------------------------------------------------ values
     def _image(self, bundle, src):
         key = (bundle.role, src)
@@ -115,8 +136,13 @@ class Renderer:
         return vals[-1]
 
     # ------------------------------------------------------------------ drawing
-    def render(self, state="Locked", t=0.0, prev=None, dt=None, background=(0, 0, 0), clock=False):
-        """Render one frame. ``prev``/``dt`` describe a transition in progress."""
+    def render(self, state="Locked", t=0.0, prev=None, dt=None, background=(0, 0, 0), clock=False,
+               appearance="light", prev_appearance=None):
+        """Render one frame. ``prev``/``dt`` describe a transition in progress.
+
+        ``state`` is Locked, Unlock or Sleep; ``appearance`` is "light" or "dark" and only
+        matters for wallpapers that have separate states for the two.
+        """
         np = self.np
         canvas = self.Image.new("RGBA", (self.W, self.H), tuple(background) + (255,))
         prev = prev or state
@@ -126,7 +152,8 @@ class Renderer:
                 clock = False
             y_up = b.root.get("geometryFlipped") != "1"
             M = np.diag([self.scale, self.scale, 1.0])
-            self._draw(canvas, b, b.root, M, 1.0, t, prev, state, dt, parent_h=self.h, y_up=y_up, is_root=True)
+            self._draw(canvas, b, b.root, M, 1.0, t, self._resolve(b, prev, prev_appearance or appearance),
+                       self._resolve(b, state, appearance), dt, parent_h=self.h, y_up=y_up, is_root=True)
         if clock:
             self._clock(canvas, state, prev, dt)
         return canvas.convert("RGB")
@@ -277,28 +304,42 @@ class Renderer:
 
 
 def stills(path, out_dir, t=3.0, scale=None, clock=False):
-    """Write one PNG per state and return the file names."""
+    """Write one PNG per state (and per appearance, if the wallpaper has both); return the file names."""
     import os
     r = Renderer(path, scale)
     os.makedirs(out_dir, exist_ok=True)
     out = []
-    for s in ("Locked", "Unlock", "Sleep"):
-        p = os.path.join(out_dir, "preview_%s.png" % s)
-        r.render(s, t, clock=clock).save(p)
-        out.append(p)
+    for ap in (("light", "dark") if r.has_appearance else ("light",)):
+        for s in ("Locked", "Unlock", "Sleep"):
+            p = os.path.join(out_dir, "preview_%s%s.png" % (s, "_Dark" if ap == "dark" else ""))
+            r.render(s, t, clock=clock, appearance=ap).save(p)
+            out.append(p)
     return out, r.skipped
 
 
-def gif(path, out_path, fps=15, scale=1, hold=2.0, clock=True, sequence=("Sleep", "Locked", "Unlock", "Locked")):
-    """Animated preview walking through the states, including the transitions."""
+def gif(path, out_path, fps=15, scale=1, hold=2.0, clock=True, sequence=None, appearance=None):
+    """Animated preview walking through the states, including the transitions.
+
+    ``sequence`` items are state names, optionally with an appearance: ``"Locked:dark"``.
+    By default a wallpaper with light/dark states is shown in light, then switches to dark.
+    ``appearance`` ("light"/"dark") forces one appearance for the default sequence.
+    """
     r = Renderer(path, scale)
-    frames, t, prev = [], 0.0, sequence[0]
-    for i, s in enumerate(sequence):
+    if sequence is None:
+        sequence = ["Sleep", "Locked", "Unlock", "Locked"]
+        if appearance:
+            sequence = ["%s:%s" % (s, appearance) for s in sequence]
+        elif r.has_appearance:
+            sequence += ["Locked:dark", "Unlock:dark", "Locked:dark"]
+    steps = [(s.split(":") + ["light"])[:2] for s in sequence]
+    frames, t, (prev, prev_ap) = [], 0.0, steps[0]
+    for i, (s, ap) in enumerate(steps):
         seg = 0.6 if i == 0 else hold
         for k in range(int(seg * fps)):
-            frames.append(r.render(s, t, prev=prev, dt=k / fps if i else None, clock=clock))
+            frames.append(r.render(s, t, prev=prev, dt=k / fps if i else None, clock=clock,
+                                   appearance=ap, prev_appearance=prev_ap))
             t += 1 / fps
-        prev = s
+        prev, prev_ap = s, ap
     pal = [f.quantize(colors=128, method=0, dither=0) for f in frames]
     pal[0].save(out_path, save_all=True, append_images=pal[1:], duration=int(1000 / fps), loop=0, optimize=False)
     return out_path, len(frames), r.skipped

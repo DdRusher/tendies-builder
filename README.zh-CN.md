@@ -53,14 +53,33 @@ print(validate("hello.tendies", strict=True).text())
 `tendies new my_wallpaper.py` 会生成一份可以直接运行的入门脚本；
 [`examples/orbit.py`](examples/orbit.py) 是一张完全用代码画出来的完整壁纸。
 
+## 深色 / 浅色外观
+
+某个值在深色模式下要不一样，就加上 `dark=(锁屏, 主屏, 息屏)`；前面三个位置参数这时
+表示浅色模式的值。
+
+```python
+#                             锁屏   主屏   息屏         锁屏   主屏   息屏
+bg.state(day_sky,   "opacity", 1.0,  0.85,  0.0,  dark=(0.0,   0.0,   0.0))
+bg.state(night_sky, "opacity", 0.0,  0.0,   0.0,  dark=(1.0,   0.85,  0.0))
+bg.state(scene, "transform.scale.xy", 1.0, 1.5, 0.7)      # 两种外观相同
+```
+
+![昼夜示例：先浅色，再切到深色](docs/daynight.gif)
+
+完整脚本见 [`examples/daynight.py`](examples/daynight.py)。这样的文档会写成六个状态
+`Locked Light` … `Sleep Dark`，即 CAPlayground 导出的写法（需要 iOS 17+）。
+`tendies preview` 会把两种外观都渲染出来。状态不能更换图层的图片，需要两个图层交叉
+淡入淡出。**这一功能还没有在真机上确认过。**
+
 ## 命令行
 
 ```
 tendies inspect  file.tendies           查看图层树、状态、素材
 tendies validate file.tendies [--strict]  校验结构
 tendies lint     file.tendies           性能检查：贴图内存、离屏渲染、过大的图片
-tendies preview  file.tendies -o out/   每个状态渲染一张 PNG（--clock 加一个示意时钟）
-tendies preview  file.tendies --gif a.gif   渲染动图：息屏 → 锁屏 → 主屏 → 锁屏
+tendies preview  file.tendies -o out/   每个状态、每种外观渲染一张 PNG（--clock 加一个示意时钟）
+tendies preview  file.tendies --gif a.gif   渲染动图：息屏 → 锁屏 → 主屏 → 锁屏（有深色状态时接着演示深色）
 tendies unpack   file.tendies dir/      解包，手动改 CAML
 tendies pack     dir/ file.tendies      重新打包
 tendies new      my_wallpaper.py [--device iphone-se]
@@ -80,6 +99,7 @@ tendies new      my_wallpaper.py [--device iphone-se]
 | `Layer` | 一个 `CALayer`：尺寸和位置以点为单位，可带图片、颜色、缩放、旋转 |
 | `layer.loop(属性, 数值列表, 时长)` | 无限循环的关键帧动画 |
 | `doc.state(layer, 属性, 锁屏值, 主屏值, 息屏值)` | 随状态变化的属性，切换时自动过渡 |
+| `doc.state(..., dark=(锁屏值, 主屏值, 息屏值))` | 深色外观下使用另一组值 |
 | `Spring`、`Spring.critical()`、`Basic` | 过渡动画的方式；`delay=` 可以让元素错开启动 |
 | `Emitter` | 粒子（实验性，预览不绘制） |
 
@@ -100,7 +120,8 @@ tendies new      my_wallpaper.py [--device iphone-se]
 
 ## 暂不支持
 
-陀螺仪视差壁纸、渐变/文字/形状/复制图层、滤镜、序列帧视频、深浅色外观状态。
+陀螺仪视差壁纸、渐变/文字/形状/复制图层、滤镜、序列帧视频。苹果自带壁纸那种 24 个
+状态（方向 × 外观）的写法可以被 `inspect`、`validate`、`preview` 读取，但不会写出。
 
 ## 开发
 

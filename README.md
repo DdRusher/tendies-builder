@@ -55,14 +55,33 @@ print(validate("hello.tendies", strict=True).text())
 `tendies new my_wallpaper.py` writes a runnable version of this, and
 [`examples/orbit.py`](examples/orbit.py) is a complete wallpaper drawn entirely in code.
 
+## Light and dark appearance
+
+Pass `dark=(locked, unlock, sleep)` for any value that should differ while the phone is
+in dark mode; the three positional values are then the light ones.
+
+```python
+#                             Locked Unlock Sleep        Locked Unlock Sleep
+bg.state(day_sky,   "opacity", 1.0,  0.85,  0.0,  dark=(0.0,   0.0,   0.0))
+bg.state(night_sky, "opacity", 0.0,  0.0,   0.0,  dark=(1.0,   0.85,  0.0))
+bg.state(scene, "transform.scale.xy", 1.0, 1.5, 0.7)      # same in both appearances
+```
+
+![Day / Night example: light appearance, then dark](docs/daynight.gif)
+
+[`examples/daynight.py`](examples/daynight.py) is the full script. The document is then
+written with the six states `Locked Light` ... `Sleep Dark`, the scheme CAPlayground
+exports (iOS 17+). `tendies preview` renders both appearances. A state cannot swap a
+layer's image, so use two layers and cross-fade them. **Not confirmed on a device yet.**
+
 ## Command line
 
 ```
 tendies inspect  file.tendies           layer tree, states, assets
 tendies validate file.tendies [--strict]
 tendies lint     file.tendies           texture memory, off-screen groups, oversized images
-tendies preview  file.tendies -o out/   PNG per state        (--clock adds a stand-in clock)
-tendies preview  file.tendies --gif a.gif                    Sleep → Locked → Unlock → Locked
+tendies preview  file.tendies -o out/   PNG per state and appearance (--clock adds a stand-in clock)
+tendies preview  file.tendies --gif a.gif                    Sleep → Locked → Unlock → Locked [→ dark]
 tendies unpack   file.tendies dir/      edit the CAML by hand ...
 tendies pack     dir/ file.tendies      ... and zip it again
 tendies new      my_wallpaper.py [--device iphone-se]
@@ -82,6 +101,7 @@ numeric keyframe loops; it lists what it skipped (particles, gradients, text, fi
 | `Layer` | a `CALayer`: size and position in points, optional image, colour, scale, rotation |
 | `layer.loop(keyPath, values, duration)` | an endless keyframe animation |
 | `doc.state(layer, keyPath, locked, unlock, sleep)` | a property that differs between states; the change is animated |
+| `doc.state(..., dark=(locked, unlock, sleep))` | different values in dark appearance |
 | `Spring`, `Spring.critical()`, `Basic` | how a state change animates; `delay=` staggers elements |
 | `Emitter` | particles (experimental; not drawn by the preview) |
 
@@ -103,7 +123,8 @@ Screen sizes: `iphone-se` 375×667, `iphone` 390×844, `iphone-pro` 393×852,
 ## Not supported (yet)
 
 Gyro / parallax wallpapers, gradient, text, shape and replicator layers, filters,
-frame-sequence video, per-appearance (light/dark) states.
+frame-sequence video. Apple's 24-state scheme (orientation × appearance) is read by
+`inspect`, `validate` and `preview` but not written.
 
 ## Development
 

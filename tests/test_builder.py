@@ -201,6 +201,62 @@ def test_preview_and_example(tmp_path):
     assert mid.tobytes() not in (r.render("Locked", 1.0).tobytes(), r.render("Unlock", 1.0).tobytes())
 
 
+def make_dark(tmp_path):
+    wp = Wallpaper("Dark Test", device="iphone-se")
+    bg = wp.background
+    day = Layer("day", (375, 667), (187.5, 333.5), color="1 1 1")
+    night = Layer("night", (375, 667), (187.5, 333.5), color="0 0 0.4")
+    bg.add(day, night)
+    bg.state(day, "opacity", 1, 1, 0, dark=(0, 0, 0))
+    bg.state(night, "opacity", 0, 0, 0, dark=(1, 1, 0))
+    bg.state(day, "transform.scale.xy", 1, 1.2, 1)             # no dark= : same in both
+    out = str(tmp_path / "d.tendies")
+    wp.save(out)
+    return wp, out
+
+
+def test_dark_appearance_states(tmp_path):
+    wp, out = make_dark(tmp_path)
+    assert wp.background.appearance_aware and not wp.floating.appearance_aware
+    r = validate(out, strict=True)
+    assert r.ok and not r.warnings, r.text()
+    w = Tendies(out).wallpapers[0]
+    st = w.bundles["Background"].states()
+    assert list(st) == ["Locked Light", "Unlock Light", "Sleep Light", "Locked Dark", "Unlock Dark", "Sleep Dark"]
+    assert all(len(v) == 3 for v in st.values())                # every state lists every property
+    day = next(k for k in st["Locked Light"] if k[1] == "opacity")
+    assert float(st["Locked Light"][day]) == 1 and float(st["Locked Dark"][day]) == 0
+    scale = next(k for k in st["Unlock Light"] if k[1] == "transform.scale.xy")
+    assert float(st["Unlock Light"][scale]) == float(st["Unlock Dark"][scale]) == 1.2
+    trs = w.bundles["Background"].transitions()
+    assert len(trs) == 12 and all(len(d) == 3 for _, _, d in trs)
+    assert ("*", "Unlock Dark") in [(f, t) for f, t, _ in trs]
+    assert list(w.bundles["Floating"].states()) == ["Locked", "Unlock", "Sleep"]   # untouched bundle stays plain
+    with pytest.raises(ValueError):
+        wp.background.state(wp.background.layers[0], "position.x", 1, 2, 3, dark=(1, 2))
+    # dropping the dark values again turns the document back into a three-state one
+    for l in wp.background.layers:
+        wp.background.state(l, "opacity", 1, 1, 0)
+    assert not wp.background.appearance_aware and "Locked Dark" not in wp.background.caml()
+
+
+def test_preview_dark(tmp_path):
+    pytest.importorskip("PIL")
+    pytest.importorskip("numpy")
+    from tendies_builder import preview
+    _, out = make_dark(tmp_path)
+    r = preview.Renderer(out, scale=1)
+    assert r.has_appearance
+    assert r.render("Locked").getpixel((10, 10)) == (255, 255, 255)
+    assert r.render("Locked", appearance="dark").getpixel((10, 10)) == (0, 0, 102)
+    mid = r.render("Locked", prev="Locked", dt=0.2, appearance="dark", prev_appearance="light").getpixel((10, 10))
+    assert mid not in ((255, 255, 255), (0, 0, 102))            # switching appearance is animated
+    files, _ = preview.stills(out, str(tmp_path / "p"), scale=1)
+    assert len(files) == 6 and files[3].endswith("preview_Locked_Dark.png")
+    _, plain = make(tmp_path)
+    assert not preview.Renderer(plain, scale=1).has_appearance
+
+
 def test_cli(tmp_path):
     _, out = make(tmp_path)
     env = dict(os.environ, PYTHONPATH=ROOT)

@@ -6,7 +6,7 @@ import struct
 import urllib.parse
 
 from .archive import Tendies, q, strip
-from .model import STATES, TRANSITIONS
+from .model import APPEARANCE_STATES, APPEARANCE_TRANSITIONS, STATES, TRANSITIONS
 
 LAYER_TAGS = {"CALayer", "CAEmitterLayer", "CAGradientLayer", "CATextLayer", "CAShapeLayer", "CAReplicatorLayer",
               "CATransformLayer", "CABackdropLayer"}
@@ -107,8 +107,13 @@ def _validate_bundle(role, b, r, strict=False):
             (r.errors if strict else r.warnings).append("%s: missing asset %s" % (role, src))
     states = b.states()
     apple_style = all(str(s).split(" ")[0] in ("Lock", "Home", "Sleep", "Locked", "Unlock") for s in states)
-    if states and set(states) != set(STATES) and (strict or not apple_style):
-        r.warnings.append("%s: states are %s (expected %s)" % (role, sorted(states)[:4], list(STATES)))
+    split = set(states) == set(APPEARANCE_STATES)
+    if states and set(states) != set(STATES) and not split and (strict or not apple_style):
+        r.warnings.append("%s: states are %s (expected %s, or those with a Light/Dark suffix)"
+                          % (role, sorted(states)[:4], list(STATES)))
+    if split:
+        same = all(states["%s Light" % s] == states["%s Dark" % s] for s in STATES)
+        r.info.append("  %s: light/dark appearance states (iOS 17+)%s" % (role, " - but both are identical" if same else ""))
     allk = set().union(*states.values()) if states else set()
     for s, ks in states.items():
         miss = allk - set(ks)
@@ -121,8 +126,8 @@ def _validate_bundle(role, b, r, strict=False):
             r.errors.append("%s: state targets unknown layer id %s" % (role, tid))
     trs = b.transitions()
     if strict:
-        if [(f, to) for f, to, _ in trs] != list(TRANSITIONS):
-            r.warnings.append("%s: transition list is not the usual six entries" % role)
+        if [(f, to) for f, to, _ in trs] != list(APPEARANCE_TRANSITIONS if split else TRANSITIONS):
+            r.warnings.append("%s: transition list is not the usual %d entries" % (role, 12 if split else 6))
         for f, to, d in trs:
             miss = allk - set(d)
             if miss:

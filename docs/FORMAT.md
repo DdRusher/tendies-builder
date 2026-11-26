@@ -169,8 +169,42 @@ essential key is `rootDocument = main.caml`), `assetManifest.caml` and `assets/`
   the missing ones for exactly this reason: otherwise the transition does not animate.
 * Do not drive the same property of the same layer from a loop and from states. Put the
   loop on a child and the state on its parent.
-* Apple's own wallpapers use a larger set of names (`Lock PortraitUp Light`, ...). They
-  load, but this project does not write them.
+
+### Light and dark appearance
+
+A bundle can carry separate values for the two system appearances by doubling its
+states. Two naming schemes exist in the wild:
+
+| scheme | state names | seen in |
+| --- | --- | --- |
+| CAPlayground ("Light/Dark per state") | `Locked Light`, `Unlock Light`, `Sleep Light`, `Locked Dark`, `Unlock Dark`, `Sleep Dark` | CAPlayground exports |
+| Apple | `Lock`/`Home`/`Sleep` × `PortraitUp`/`PortraitDown`/`LandscapeLeft`/`LandscapeRight` × `Light`/`Dark` (24 states) | Apple's own wallpapers and files derived from them; their `Wallpaper.plist` has `appearanceAware = true` |
+
+This project writes the first scheme and reads both:
+
+```xml
+<states>
+  <LKState name="Locked Light"> ... </LKState>
+  <LKState name="Unlock Light"> ... </LKState>
+  <LKState name="Sleep Light">  ... </LKState>
+  <LKState name="Locked Dark">  ... </LKState>
+  <LKState name="Unlock Dark">  ... </LKState>
+  <LKState name="Sleep Dark">   ... </LKState>
+</states>
+<stateTransitions>
+  *→Unlock Light, Unlock Light→*, ... twelve entries, the usual six per appearance
+</stateTransitions>
+```
+
+* The plain names `Locked`/`Unlock`/`Sleep` are **not** kept next to the suffixed ones.
+* Every state still lists every overridden property; a property that does not depend on
+  the appearance simply has the same value in both.
+* The split is per bundle: a wallpaper may have a six-state Background and a
+  three-state Floating.
+* CAPlayground's editor warns that this makes a wallpaper unusable on iOS 16, so treat
+  it as iOS 17+.
+* A layer's image cannot be switched by a state here. Use two layers and cross-fade
+  their `opacity`.
 
 ### Transitions
 
