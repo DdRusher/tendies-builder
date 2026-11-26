@@ -11,11 +11,11 @@ and preview any `.tendies` file from the command line.
 Pocket Poster. They contain Core Animation layer trees that PosterBoard renders live
 and that react to the phone being locked, unlocked or asleep.
 
-> **Status: early.** A wallpaper built with this tool using
-> `wp.save(out, template=...)` (descriptor files taken from a known-good wallpaper) has
-> been confirmed working on an iPhone SE (3rd gen), iOS 18.7, installed with Nugget.
-> The descriptor the tool generates by itself (no `template=`) has not been confirmed
-> on a device yet. If it does not load for you, build with
+> **Status: early.** Wallpapers built with this tool have been confirmed working on
+> an iPhone SE (3rd gen), iOS 18.7, installed with Nugget - both with the descriptor
+> the tool generates by itself and with `wp.save(out, template=...)` (descriptor files
+> taken from another wallpaper). Other devices and iOS versions are untested. If a
+> wallpaper does not load for you, build it with
 > `wp.save(out, template="a-wallpaper-that-works.tendies")` and please open an issue.
 
 ## Install

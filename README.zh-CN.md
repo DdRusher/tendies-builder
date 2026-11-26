@@ -11,10 +11,11 @@
 导入手机。里面是 Core Animation 图层树，由系统的 PosterBoard 实时渲染，并会随锁屏、
 解锁、息屏三种状态切换。
 
-> **当前状态：早期版本。** 用 `wp.save(out, template=...)`（描述文件取自一个确定
-> 能用的壁纸）构建的壁纸，已在 iPhone SE 3、iOS 18.7 上通过 Nugget 导入并确认可用。
-> 工具自己生成的描述文件（不带 `template=`）还没有在真机上确认过。如果导入后不显示，
-> 请改用 `wp.save(out, template="一个确定能用的壁纸.tendies")` 构建，并欢迎提 issue。
+> **当前状态：早期版本。** 用本工具构建的壁纸已在 iPhone SE 3、iOS 18.7 上通过
+> Nugget 导入并确认可用：工具自己生成描述文件的，和用 `wp.save(out, template=...)`
+> 套用其他壁纸描述文件的，两种都试过。其他机型和 iOS 版本没有测试过。如果导入后
+> 不显示，请改用 `wp.save(out, template="一个确定能用的壁纸.tendies")` 构建，并欢迎
+> 提 issue。
 
 ## 安装
 
