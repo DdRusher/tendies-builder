@@ -50,8 +50,9 @@ STATE_KEYPATHS = {
 }
 #: CAFilter name -> the input a single number controls
 FILTERS = {"gaussianBlur": "inputRadius", "colorSaturate": "inputAmount", "colorContrast": "inputAmount",
-           "colorBrightness": "inputAmount", "colorHueRotate": "inputAngle"}
-FILTER_KEYPATHS = {"filters.%s.%s" % kv for kv in FILTERS.items()}
+           "colorBrightness": "inputAmount", "colorHueRotate": "inputAngle", "CISepiaTone": "inputIntensity"}
+#: the sepia filter is a CIFilter with a child element; it is written as a constant only
+FILTER_KEYPATHS = {"filters.%s.%s" % kv for kv in FILTERS.items() if kv[0] != "CISepiaTone"}
 #: keyPaths whose values are colours ("r g b" / "r g b a") instead of numbers
 COLOR_KEYPATHS = {"backgroundColor", "fillColor", "strokeColor"}
 STATE_KEYPATHS |= {"transform.rotation.x", "transform.rotation.y", "borderWidth", "backgroundColor",
@@ -327,7 +328,7 @@ class Layer:
     def filter(self, kind, value):
         """Add a CAFilter: ``gaussianBlur`` (radius in points), ``colorSaturate``,
         ``colorContrast``, ``colorBrightness`` (amounts; 1, 1 and 0 are neutral) or
-        ``colorHueRotate`` (radians). Filters need an off-screen pass and a blur is the
+        ``colorHueRotate`` (radians), or ``CISepiaTone`` (intensity 0..1, constant only). Filters need an off-screen pass and a blur is the
         most expensive thing a wallpaper can do: blur the image file instead when the
         radius never changes. Animate one with the keyPath ``filters.<kind>.<input>``.
         """
@@ -430,6 +431,10 @@ class Layer:
         if self.filters:
             o.append(p + "  <filters>")
             for kind, v in self.filters:
+                if kind == "CISepiaTone":
+                    o += [p + '    <CIFilter filter="CISepiaTone" name="CISepiaTone" enabled="true">',
+                          p + '      <inputIntensity type="real" value="%s"/>' % num(v), p + "    </CIFilter>"]
+                    continue
                 extra = ' inputQuality="default" inputHardEdges="0"' if kind == "gaussianBlur" else ""
                 o.append(p + '    <CAFilter filter="%s" name="%s" %s="%s"%s/>' % (kind, kind, FILTERS[kind], num(v), extra))
             o.append(p + "  </filters>")

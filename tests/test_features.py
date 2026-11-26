@@ -12,7 +12,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from tendies_builder import (Gradient, GyroWallpaper, Layer, Path, Replicator, Shape, Tendies, Text,  # noqa: E402
+from tendies_builder import (Gradient, GyroWallpaper, Layer, LiquidGlass, Path, Replicator, Shape, Tendies, Text,  # noqa: E402
                              TransformLayer, Wallpaper, lint, validate)
 from tendies_builder.model import NS  # noqa: E402
 from test_builder import tiny_png  # noqa: E402
@@ -291,3 +291,33 @@ def test_examples_build(tmp_path):
         assert validate(out, strict=True).ok
     assert math.isclose(plistlib.loads(Tendies(str(tmp_path / "gyro.tendies")).read(
         [n for n in Tendies(str(tmp_path / "gyro.tendies")).names if n.endswith("Wallpaper.plist")][0]))["contentVersion"], 1.07)
+
+
+def test_liquid_glass_and_sepia(tmp_path):
+    wp, bg, out = new(tmp_path)
+    photo = Layer("photo", (375, 667), (187.5, 333.5), color="0.3 0.2 0.5").filter("CISepiaTone", 0.6)
+    glass = LiquidGlass("glass", (240, 120), (187.5, 400), corner_radius=30)
+    bg.add(photo, glass)
+    bg.state(glass, "position.y", 400, 520, 400)
+    with pytest.raises(ValueError):
+        glass.add(Layer("x", (1, 1), (0, 0)))
+    with pytest.raises(ValueError):
+        bg.state(photo, "filters.CISepiaTone.inputIntensity", 0, 1, 0)
+    r = root_of(bg)
+    g = find(r, "glass")
+    assert g.tag == q("CABackdropLayer") and g.get("caplayKind") == "liquidGlass" and g.get("cornerRadius") == "30"
+    f = g.find(q("filters"))[0]
+    assert f.get("filter") == "displacementMap" and f.get("inputSourceSublayerName") == "sdfLayer" and f.get("inputAmount") == "-80"
+    sdf = g.find(q("sublayers"))[0]
+    assert sdf.tag == q("CASDFLayer") and sdf.get("name") == "sdfLayer" and sdf.get("id") == g.get("id") + "_sdfLayer"
+    assert sdf.find(q("effect")).get("type") == "CASDFGlassDisplacementEffect"
+    el = sdf.find(q("sublayers"))[0]
+    assert el.tag == q("CASDFElementLayer") and el.get("cornerRadius") == "30" and el.get("bounds") == "0 0 240 120"
+    sep = find(r, "photo").find(q("filters"))[0]
+    assert sep.tag == q("CIFilter") and sep.find(q("inputIntensity")).get("value") == "0.6"
+    wp.save(out)
+    assert validate(out, strict=True).ok
+    assert any("iOS 26" in line for line in lint(out).info)
+    from tendies_builder.preview import Renderer
+    rd = Renderer(out, scale=1)
+    assert rd.render("Locked", 0).size[0] > 0 and "glass refraction" in rd.skipped

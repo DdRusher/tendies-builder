@@ -129,6 +129,7 @@ essential key is `rootDocument = main.caml`), `assetManifest.caml` and `assets/`
 | `CATextLayer` | `fontSize`, `foregroundColor`, `alignmentMode`, `wrapped`, `resizingMode="auto"`, `contentsFormat="AutomaticAppKit"`; `<font type="string" value="SFProText-Regular"/>`, `<string type="string" value="..."/>` |
 | `CAReplicatorLayer` | `instanceCount`, `instanceDelay`, `instanceTransform="translate(x, y, 0) rotate(Ndeg)"`, `instanceAlphaOffset`, `instanceColor="1 1 1"` |
 | `CATransformLayer` | a 3D container; `sublayerTransform="perspective(500)"` |
+| `CABackdropLayer` | "liquid glass" as CAPlayground writes it, iOS 26+: a `displacementMap` filter with `inputSourceSublayerName="sdfLayer"`, and a `CASDFLayer` sublayer of that name holding `<effect type="CASDFGlassDisplacementEffect" height="40" maskOffset="0"/>` and a `CASDFElementLayer` whose bounds and `cornerRadius` are the glass shape |
 | `CAEmitterLayer` | `emitterPosition`, `emitterSize`, `emitterShape`, `<emitterCells>` of `CAEmitterCell` |
 
 Any layer can also carry:
@@ -152,7 +153,8 @@ Any layer can also carry:
   `sourceAtop`. CAPlayground offers the full CSS-like list (`multiplyBlendMode`, ...).
 * Filters seen in the wild: `gaussianBlur` (`inputRadius`), `colorSaturate`,
   `colorContrast`, `colorBrightness` (`inputAmount`), `colorHueRotate` (`inputAngle`,
-  radians), `colorMatrix` (`inputColorMatrix`). A filter input is addressed as
+  radians), `colorMatrix` (`inputColorMatrix`). CAPlayground also writes a sepia tone as
+  `<CIFilter filter="CISepiaTone" ...><inputIntensity type="real" value="0.6"/></CIFilter>`. A filter input is addressed as
   `filters.<name>.<input>` in states and animations.
 
 ### Looping animations

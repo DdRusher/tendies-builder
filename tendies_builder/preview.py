@@ -393,10 +393,14 @@ class Renderer:
                  @ np.array([[sx, 0, 0], [0, sy, 0], [0, 0, 1.0]])
                  @ np.array([[1, 0, -ax * w], [0, 1, -ay * h], [0, 0, 1.0]]))
         if tag in ("CAEmitterLayer", "CABackdropLayer", "CAScrollLayer"):
-            self.skipped.add({"CAEmitterLayer": "particles"}.get(tag, tag))
+            self.skipped.add({"CAEmitterLayer": "particles", "CABackdropLayer": "glass refraction"}.get(tag, tag))
+        if tag == "CABackdropLayer":        # only mark where the glass is: a faint pane with a rim
+            filters = []
+            bg = bg if bg is not None else [1.0, 1.0, 1.0, 0.08]
+            extra.setdefault("borderWidth", 1.0)
         child_y_up = y_up if is_root else ((not y_up) if e.get("geometryFlipped") == "1" else y_up)
         sub = e.find(q("sublayers"))
-        kids = list(sub) if sub is not None else []
+        kids = list(sub) if sub is not None and tag != "CABackdropLayer" else []
         has_own = src is not None or bg is not None or tag in ("CAGradientLayer", "CAShapeLayer", "CATextLayer")
         comp = e.find(q("compositingFilter"))
         blend = None
@@ -496,7 +500,8 @@ class Renderer:
         bw = extra.get("borderWidth", 0) or 0
         if bw > 0:
             bc_el = e.find(q("borderColor"))
-            bc = _color(bc_el) if bc_el is not None else (_floats(e.get("borderColor"), 4, 1.0)[:4] if e.get("borderColor") else [0, 0, 0, 1])
+            bc = _color(bc_el) if bc_el is not None else (_floats(e.get("borderColor"), 4, 1.0)[:4] if e.get("borderColor")
+                                                        else [1, 1, 1, 0.35] if tag == "CABackdropLayer" else [0, 0, 0, 1])
             if bc and bc[3] > 0.003:
                 im = self.Image.new("RGBA", (pw, ph), _rgba8(bc)[:3] + (0,))
                 ImageDraw.Draw(im).rounded_rectangle([0, 0, pw - 1, ph - 1], radius=radius * k, outline=_rgba8(bc),

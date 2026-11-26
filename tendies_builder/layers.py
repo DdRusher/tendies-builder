@@ -234,3 +234,54 @@ class TransformLayer(Layer):
 
     def _extra_attrs(self):
         return ['sublayerTransform="perspective(%s)"' % num(self.perspective)] if self.perspective else []
+
+
+class LiquidGlass(Layer):
+    """A "liquid glass" panel: a CABackdropLayer that refracts whatever is drawn
+    behind it, written the way CAPlayground exports it (a ``displacementMap`` filter
+    driven by a CASDFLayer with a CASDFGlassDisplacementEffect).
+
+    ``refraction`` is the displacement strength (CAPlayground uses -80), ``depth``
+    the height of the bevel in points (CAPlayground uses 40). The glass shape is the
+    layer's bounds rounded by ``corner_radius``.
+
+    The classes involved only exist on iOS 26 and later; older systems ignore the
+    layer or fail to load the wallpaper. Move or fade the glass with states and loops
+    freely, but do not animate its size or corner radius: the inner shape layers
+    would not follow. It cannot have children or other filters.
+    """
+
+    tag = "CABackdropLayer"
+
+    def __init__(self, name, size, pos, corner_radius=24.0, refraction=-80.0, depth=40.0, **kw):
+        super().__init__(name, size, pos, corner_radius=corner_radius, **kw)
+        self.refraction, self.depth = refraction, depth
+
+    def add(self, *layers):
+        raise ValueError("a LiquidGlass layer cannot have children; put them next to it")
+
+    def filter(self, kind, value):
+        raise ValueError("a LiquidGlass layer cannot take other filters")
+
+    def _extra_attrs(self):
+        return ['caplayKind="liquidGlass"']
+
+    def _extra_xml(self, pad):
+        w, h = self.size
+        geo = 'allowsEdgeAntialiasing="1" allowsGroupOpacity="1" bounds="0 0 %s %s" contentsFormat="RGBA8"' % (num(w), num(h))
+        pos = 'position="%s %s"' % (num(w / 2), num(h / 2))
+        ids = ('id="%s_sdfLayer" ' % self.id, 'id="%s_elementLayer" ' % self.id) if self.id else ("", "")
+        radius = min(self.corner_radius, w / 2, h / 2)
+        return [pad + "<filters>",
+                pad + '  <CAFilter filter="displacementMap" name="displacementMap" inputSourceSublayerName="sdfLayer" '
+                      'inputOffset="0 0" inputAmount="%s"/>' % num(self.refraction),
+                pad + "</filters>",
+                pad + "<sublayers>",
+                pad + '  <CASDFLayer %s%s cornerCurve="circular" name="sdfLayer" %s>' % (ids[0], geo, pos),
+                pad + '    <effect type="CASDFGlassDisplacementEffect" height="%s" maskOffset="0"/>' % num(self.depth),
+                pad + "    <sublayers>",
+                pad + '      <CASDFElementLayer %s%s cornerCurve="continuous" cornerRadius="%s" name="elementLayer" %s/>'
+                      % (ids[1], geo, num(radius), pos),
+                pad + "    </sublayers>",
+                pad + "  </CASDFLayer>",
+                pad + "</sublayers>"]

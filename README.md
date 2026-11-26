@@ -72,7 +72,8 @@ bg.state(scene, "transform.scale.xy", 1.0, 1.5, 0.7)      # same in both appeara
 [`examples/daynight.py`](examples/daynight.py) is the full script. The document is then
 written with the six states `Locked Light` ... `Sleep Dark`, the scheme CAPlayground
 exports (iOS 17+). `tendies preview` renders both appearances. A state cannot swap a
-layer's image, so use two layers and cross-fade them. **Not confirmed on a device yet.**
+layer's image, so use two layers and cross-fade them. Confirmed to switch on an iPhone SE
+(3rd gen), iOS 18.7.
 
 ## More than images
 
@@ -107,15 +108,21 @@ spinner = Layer("spinner", (28, 28), (W / 2, 740)).frames(frame_names, fps=8)   
 | `Text` | static text in an iOS font |
 | `Replicator` | repeats its children with an offset, rotation, fade and time delay per copy |
 | `TransformLayer` | keeps children in 3D; with `perspective=` the `rotation_x` / `rotation_y` of children look real |
-| `layer.filter(kind, value)` | `gaussianBlur`, `colorSaturate`, `colorContrast`, `colorBrightness`, `colorHueRotate`; animate via `filters.<kind>.<input>` |
+| `LiquidGlass` | a glass pane that refracts what is behind it (**iOS 26+ only, experimental**; see [`examples/glass.py`](examples/glass.py)) |
+| `layer.filter(kind, value)` | `gaussianBlur`, `colorSaturate`, `colorContrast`, `colorBrightness`, `colorHueRotate`; animate via `filters.<kind>.<input>`. Also `CISepiaTone` (constant) |
 | `blend=` | `"add"`, `"screen"`, `"multiply"`, `"overlay"`, ... (see `BLEND_MODES`) |
 | `border_width=`, `border_color=`, `clip=` | outline, and cutting children at the (rounded) bounds |
 | `layer.frames(images, fps=)` | a looping image sequence |
 | colours in states and loops | `bg.state(l, "backgroundColor", "1 0 0", "0 0 1", "0 0 0")`, `l.loop("backgroundColor", [...], 6)` |
 
 [`examples/showcase.py`](examples/showcase.py) uses all of them. They follow what
-CAPlayground exports and what community wallpapers contain, and the preview draws them,
-but **none of these has been confirmed on a device by this project yet**.
+CAPlayground exports and what community wallpapers contain, and the preview draws them.
+On an iPhone SE (3rd gen), iOS 18.7, the showcase displayed its gradient, shapes, text,
+replicator, frame sequence, additive blend, border, rounded corners and animated blur.
+One thing the preview does not show: a layer tilted with `rotation_x` / `rotation_y`
+really leans back, and its far half disappears behind the layers at depth 0. Give the
+`TransformLayer` a `z=` larger than that depth (the showcase does; this fix has not been
+re-checked on a device). `LiquidGlass` and `CISepiaTone` have not been tried on a device.
 
 ## Gyro wallpapers (experimental)
 
@@ -135,7 +142,8 @@ wp.save("depths.tendies")                                      # or template="a-
 
 `tendies preview --tilt 0.5,-0.3` renders a tilted still and the GIF sweeps the tilt.
 See [`examples/gyro.py`](examples/gyro.py). The samples this is modelled on were made
-for recent iPhones; it is untested, and older iOS versions may not accept the type.
+for recent iPhones. On an iPhone SE (3rd gen), iOS 18.7, the example loaded and showed
+its picture but did not react to tilting, so treat tilt as unconfirmed.
 
 ## Command line
 
@@ -189,8 +197,8 @@ Screen sizes: `iphone-se` 375×667, `iphone` 390×844, `iphone-pro` 393×852,
 
 ## Not supported (yet)
 
-Page-swipe effects (no mechanism for them is known), masks, mesh transforms, backdrop
-("liquid glass") layers, colour-matrix filters, text that shows live data, and
+Page-swipe effects (no mechanism for them is known), masks, mesh transforms,
+colour-matrix filters, text that shows live data, and
 importing a video file directly (convert it to frames first, e.g. with ffmpeg).
 
 ## Development

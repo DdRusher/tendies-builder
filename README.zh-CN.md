@@ -70,7 +70,7 @@ bg.state(scene, "transform.scale.xy", 1.0, 1.5, 0.7)      # 两种外观相同
 完整脚本见 [`examples/daynight.py`](examples/daynight.py)。这样的文档会写成六个状态
 `Locked Light` … `Sleep Dark`，即 CAPlayground 导出的写法（需要 iOS 17+）。
 `tendies preview` 会把两种外观都渲染出来。状态不能更换图层的图片，需要两个图层交叉
-淡入淡出。**这一功能还没有在真机上确认过。**
+淡入淡出。已在 iPhone SE 3、iOS 18.7 上确认可以随外观切换。
 
 ## 不只是图片
 
@@ -105,15 +105,20 @@ spinner = Layer("spinner", (28, 28), (W / 2, 740)).frames(frame_names, fps=8)   
 | `Text` | 静态文字，使用 iOS 自带字体 |
 | `Replicator` | 把子图层重复多份，每份可以有位移、旋转、渐隐和时间延迟 |
 | `TransformLayer` | 让子图层保持在 3D 空间里；配合 `perspective=`，子图层的 `rotation_x` / `rotation_y` 才有立体感 |
-| `layer.filter(种类, 数值)` | `gaussianBlur`、`colorSaturate`、`colorContrast`、`colorBrightness`、`colorHueRotate`；用 `filters.<种类>.<参数>` 做动画 |
+| `LiquidGlass` | 会折射背后内容的玻璃面板（**仅 iOS 26+，实验性**；见 [`examples/glass.py`](examples/glass.py)） |
+| `layer.filter(种类, 数值)` | `gaussianBlur`、`colorSaturate`、`colorContrast`、`colorBrightness`、`colorHueRotate`；用 `filters.<种类>.<参数>` 做动画。另有 `CISepiaTone`（只能是固定值） |
 | `blend=` | `"add"`、`"screen"`、`"multiply"`、`"overlay"` 等（见 `BLEND_MODES`） |
 | `border_width=`、`border_color=`、`clip=` | 描边，以及按（圆角）边界裁剪子图层 |
 | `layer.frames(图片列表, fps=)` | 循环播放的序列帧 |
 | 状态和循环里的颜色 | `bg.state(l, "backgroundColor", "1 0 0", "0 0 1", "0 0 0")`、`l.loop("backgroundColor", [...], 6)` |
 
 [`examples/showcase.py`](examples/showcase.py) 把它们全用了一遍。这些写法来自
-CAPlayground 的导出逻辑和社区壁纸里的实例，预览也能画出来，但**本项目还没有在真机上
-逐一确认过**。
+CAPlayground 的导出逻辑和社区壁纸里的实例，预览也能画出来。在 iPhone SE 3、iOS 18.7
+上，这个示例的渐变、形状、文字、复制图层、序列帧、叠加混合、描边、圆角和模糊动画都
+显示出来了。有一点预览体现不出来：用 `rotation_x` / `rotation_y` 倾斜的图层是真的向后
+倒的，它靠后的一半会被深度为 0 的图层挡住。给 `TransformLayer` 设一个大于这段深度的
+`z=` 即可（示例里已经这样做，但这个修正还没有在真机上复查）。`LiquidGlass` 和
+`CISepiaTone` 没有在真机上试过。
 
 ## 陀螺仪壁纸（实验性）
 
@@ -132,8 +137,9 @@ wp.save("depths.tendies")                                      # 或 template="�
 ```
 
 `tendies preview --tilt 0.5,-0.3` 可以渲染倾斜后的画面，GIF 会自动摆动倾斜角度。完整
-例子见 [`examples/gyro.py`](examples/gyro.py)。参考的样本都是为较新的 iPhone 制作的；
-这一功能未经真机测试，旧版 iOS 可能不接受这种壁纸类型。
+例子见 [`examples/gyro.py`](examples/gyro.py)。参考的样本都是为较新的 iPhone 制作的。
+在 iPhone SE 3、iOS 18.7 上，这个例子能导入并显示画面，但倾斜手机没有反应，所以倾斜
+效果仍算未确认。
 
 ## 命令行
 
@@ -186,8 +192,7 @@ tendies new      my_wallpaper.py [--device iphone-se]
 
 ## 暂不支持
 
-翻页特效（目前不知道有任何实现机制）、蒙版、网格变形、背景模糊（"液态玻璃"）图层、
-颜色矩阵滤镜、显示实时数据的文字，以及直接导入视频文件（请先用 ffmpeg 等工具拆成
+翻页特效（目前不知道有任何实现机制）、蒙版、网格变形、颜色矩阵滤镜、显示实时数据的文字，以及直接导入视频文件（请先用 ffmpeg 等工具拆成
 图片帧）。
 
 ## 开发

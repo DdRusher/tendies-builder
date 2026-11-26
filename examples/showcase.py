@@ -91,7 +91,9 @@ spinner = Layer("spinner", (28, 28), (W / 2, H * 0.88)).frames(frames, fps=8)
 bg.state(spinner, "opacity", 0.9, 0.0, 0.0)
 
 # 6. a card: border + rounded corners + clipping, tilted in 3D, blurred on the home screen ---
-stage = TransformLayer("stage", (W, 120), (W / 2, H * 0.31), perspective=500)
+# A tilted layer really leans back in space: without ``z`` its far half sinks behind the
+# layers drawn at depth 0 (seen on a device), so the stage is lifted towards the viewer.
+stage = TransformLayer("stage", (W, 120), (W / 2, H * 0.31), perspective=500, z=120)
 card = Layer("card", (W * 0.7, 84), (W / 2, 60), color="1 1 1 0.06", corner_radius=18,
              border_width=1, border_color="1 0.86 0.7 0.55", clip=True, rotation_x=18)
 card.loop("transform.rotation.y", [-0.22, 0.22, -0.22], 10)
