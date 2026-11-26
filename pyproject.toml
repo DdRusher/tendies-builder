@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tendies-builder"
+version = "0.1.0"
+description = "Write, inspect, check and preview .tendies animated wallpapers for iOS PosterBoard"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+keywords = ["ios", "wallpaper", "tendies", "posterboard", "core-animation", "caml", "nugget"]
+classifiers = ["Programming Language :: Python :: 3", "License :: OSI Approved :: MIT License", "Topic :: Multimedia :: Graphics"]
+
+[project.optional-dependencies]
+preview = ["pillow>=10.1", "numpy"]
+dev = ["pytest", "pillow>=10.1", "numpy"]
+
+[project.scripts]
+tendies = "tendies_builder.cli:main"
+
+[tool.setuptools]
+packages = ["tendies_builder"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

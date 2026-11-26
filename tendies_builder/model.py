@@ -1,0 +1,469 @@
+"""Layer model and CAML serialization.
+
+The CAML dialect written here mirrors what Apple's internal "Mica" tool emits and
+what PosterBoard's CollectionsPoster extension loads:
+
+* root layer: ``bounds`` = screen size in points, ``geometryFlipped="1"`` (y grows
+  downwards, origin top-left), ``position`` = centre
+* exactly three states: ``Locked`` / ``Unlock`` / ``Sleep``
+* a (layer, keyPath) pair overridden in one state must be overridden in all three,
+  otherwise the transition does not animate
+* six ``LKStateTransition`` entries, one ``LKStateTransitionElement`` per override
+* looping animations live in ``<animations>``; the first is written as
+  ``<animation>``, the following ones as ``<p key="animation-N">``
+"""
+from __future__ import annotations
+
+import math
+import urllib.parse
+
+NS = "http://www.apple.com/CoreAnimation/1.0"
+STATES = ("Locked", "Unlock", "Sleep")
+TRANSITIONS = (("*", "Unlock"), ("Unlock", "*"), ("*", "Locked"), ("Locked", "*"), ("*", "Sleep"), ("Sleep", "*"))
+
+#: logical screen sizes in points, and the "logicalScreenClass" string PosterBoard uses
+DEVICES = {
+    "iphone-se": (375, 667, "375w-667h@2x~iphone"),      # SE 2/3, 6/7/8
+    "iphone-plus": (414, 736, "414w-736h@3x~iphone"),    # 6/7/8 Plus
+    "iphone-mini": (375, 812, "375w-812h@3x~iphone"),    # X/XS/11 Pro/12 mini/13 mini
+    "iphone": (390, 844, "390w-844h@3x~iphone"),         # 12/13/14 (CAPlayground default)
+    "iphone-pro": (393, 852, "393w-852h@3x~iphone"),     # 14 Pro/15/16
+    "iphone-max": (430, 932, "430w-932h@3x~iphone"),     # 14 Pro Max/15 Plus/16 Plus
+    "iphone-16-pro": (402, 874, "402w-874h@3x~iphone"),
+    "iphone-16-pro-max": (440, 956, "440w-956h@3x~iphone"),
+}
+
+#: keyPaths that are known (from real-world wallpapers) to work in states
+STATE_KEYPATHS = {
+    "position.x", "position.y", "opacity", "hidden", "zPosition", "cornerRadius",
+    "transform.scale.xy", "transform.scale.x", "transform.scale.y", "transform.rotation.z",
+    "transform.translation.x", "transform.translation.y", "bounds.size.width", "bounds.size.height",
+}
+LOOP_KEYPATHS = STATE_KEYPATHS - {"hidden", "zPosition"}
+
+EMITTER_CELL_ATTRS = {
+    "birthRate", "lifetime", "lifetimeRange", "velocity", "velocityRange", "emissionLongitude", "emissionLatitude",
+    "emissionRange", "scale", "scaleRange", "scaleSpeed", "spin", "spinRange", "rotation", "rotationRange",
+    "xAcceleration", "yAcceleration", "alphaRange", "alphaSpeed", "color", "contentsScale", "beginTime", "fillMode",
+}
+
+
+def num(v) -> str:
+    """Format a number the way Mica does: ints without a dot, reals with <= 4 decimals."""
+    if isinstance(v, str):
+        return v
+    if abs(v - round(v)) < 1e-9:
+        return str(int(round(v)))
+    return ("%.4f" % v).rstrip("0").rstrip(".")
+
+
+def typed(v):
+    return ("integer" if abs(v - round(v)) < 1e-9 else "real"), num(v)
+
+
+def bake_phase(key_times, values, phase):
+    """Rewrite a piecewise-linear loop f(t) as g(t) = f((t + phase) mod 1).
+
+    This desynchronises loops without the ``timeOffset`` attribute, which is rare in
+    real wallpapers. A jump at the wrap point is expressed with two equal keyTimes.
+    """
+    if phase < 1e-6 or phase > 1 - 1e-6:
+        return list(key_times), list(values)
+
+    def f(t):
+        for i in range(len(key_times) - 1):
+            if key_times[i] <= t <= key_times[i + 1]:
+                k = (t - key_times[i]) / max(key_times[i + 1] - key_times[i], 1e-9)
+                return values[i] + (values[i + 1] - values[i]) * k
+        return values[-1]
+
+    pts = [(0.0, f(phase))]
+    pts += [(kt - phase, v) for kt, v in zip(key_times, values) if kt - phase > 1e-6]
+    pts += [(kt - phase + 1, v) for kt, v in zip(key_times, values) if kt - phase < -1e-6]
+    pts.append((1.0, f(phase)))
+    out = [pts[0]]
+    for t, v in pts[1:]:
+        if abs(t - out[-1][0]) < 1e-6 and abs(v - out[-1][1]) < 1e-6:
+            continue
+        out.append((t, v))
+    return [round(t, 4) for t, _ in out], [round(v, 3) for _, v in out]
+
+
+# --------------------------------------------------------------------------- transitions
+class Spring:
+    """State transition driven by a CASpringAnimation.
+
+    ``duration`` is the animation's running time, *not* the settling time: if the
+    spring needs longer than ``duration`` to settle it is cut off. Critical damping
+    (no overshoot) is ``2 * sqrt(stiffness * mass)``; see :meth:`critical`.
+    """
+
+    def __init__(self, damping=50, mass=2, stiffness=300, duration=0.8, delay=0.0):
+        self.damping, self.mass, self.stiffness, self.duration, self.delay = damping, mass, stiffness, duration, delay
+
+    @classmethod
+    def critical(cls, stiffness=120, mass=2, duration=None, delay=0.0):
+        """A spring that reaches its target as fast as possible without overshooting."""
+        omega = math.sqrt(stiffness / mass)
+        if duration is None:
+            duration = round(max(0.3, 9.0 / omega), 2)   # ~99.9 % settled
+        return cls(round(2 * math.sqrt(stiffness * mass), 2), mass, stiffness, duration, delay)
+
+    def settling_time(self) -> float:
+        """Rough time to get within 1 % of the target (used by lint and preview)."""
+        return _settle(self)
+
+    def progress(self, t: float) -> float:
+        """Normalised position (0 -> 1) at time t after the transition started."""
+        t -= self.delay
+        if t <= 0:
+            return 0.0
+        if t >= self.duration:
+            return 1.0
+        return _spring_pos(self, t)
+
+    def xml(self, key_path):
+        a = 'type="CASpringAnimation" damping="%s" mass="%s" stiffness="%s" velocity="0" mica_autorecalculatesDuration="1" keyPath="%s"' % (
+            num(self.damping), num(self.mass), num(self.stiffness), key_path)
+        if self.delay:
+            a += ' beginTime="%s"' % num(self.delay)
+        return "<animation %s duration=\"%s\" fillMode=\"backwards\"/>" % (a, num(self.duration))
+
+
+class Basic:
+    """State transition driven by a CABasicAnimation (default ease timing)."""
+
+    delay = 0.0
+
+    def __init__(self, duration=1.0):
+        self.duration = duration
+
+    def settling_time(self):
+        return self.duration
+
+    def progress(self, t):
+        x = min(max(t / self.duration, 0.0), 1.0)
+        return x * x * (3 - 2 * x)
+
+    def xml(self, key_path):
+        return '<animation type="CABasicAnimation" keyPath="%s" duration="%s" fillMode="backwards"/>' % (key_path, num(self.duration))
+
+
+def _spring_pos(s, t, dt=0.002):
+    x, v = 0.0, 0.0
+    for _ in range(int(t / dt)):
+        a = (s.stiffness * (1 - x) - s.damping * v) / s.mass
+        v += a * dt
+        x += v * dt
+    return x
+
+
+def _settle(s, dt=0.004, limit=20.0):
+    x, v, t, last = 0.0, 0.0, 0.0, 0.0
+    while t < limit:
+        a = (s.stiffness * (1 - x) - s.damping * v) / s.mass
+        v += a * dt
+        x += v * dt
+        t += dt
+        if abs(1 - x) > 0.01:
+            last = t
+    return last + s.delay
+
+
+# --------------------------------------------------------------------------- layers
+class Loop:
+    """An endlessly repeating CAKeyframeAnimation attached to a layer."""
+
+    def __init__(self, key_path, values, duration, key_times=None, offset=0.0, autoreverses=False, max_fps=None):
+        if key_path not in LOOP_KEYPATHS:
+            raise ValueError("unsupported loop keyPath %r (supported: %s)" % (key_path, sorted(LOOP_KEYPATHS)))
+        if len(values) < 2:
+            raise ValueError("a loop needs at least two values")
+        if key_times is None:
+            key_times = [i / (len(values) - 1) for i in range(len(values))]
+        if len(key_times) != len(values) or key_times[0] != 0 or key_times[-1] != 1 or sorted(key_times) != list(key_times):
+            raise ValueError("key_times must start at 0, end at 1, be non-decreasing and match values in length")
+        if offset:
+            key_times, values = bake_phase(key_times, values, (offset / duration) % 1.0)
+        self.key_path, self.values, self.duration, self.key_times = key_path, list(values), duration, list(key_times)
+        self.autoreverses, self.max_fps = autoreverses, max_fps
+
+    def xml(self, index, pad):
+        a = 'type="CAKeyframeAnimation" keyPath="%s"' % self.key_path
+        if self.autoreverses:
+            a += ' autoreverses="1"'
+        a += ' beginTime="1e-100" duration="%s" fillMode="both"' % num(self.duration)
+        if self.max_fps:  # experimental: only seen in a couple of real wallpapers
+            a += ' preferredFrameRateRangeMaximum="%d" preferredFrameRateRangeMinimum="0" preferredFrameRateRangePreferred="0"' % self.max_fps
+        a += ' removedOnCompletion="0" repeatCount="inf"'
+        tag = "animation" if index == 0 else "p"
+        head = "<animation " if index == 0 else '<p key="animation-%d" ' % index
+        o = [pad + head + a + ">", pad + "  <keyTimes>"]
+        o += [pad + '    <%s value="%s"/>' % typed(k) for k in self.key_times]
+        o += [pad + "  </keyTimes>", pad + "  <values>"]
+        o += [pad + '    <%s value="%s"/>' % typed(v) for v in self.values]
+        o += [pad + "  </values>", pad + "</%s>" % tag]
+        return o
+
+
+class Layer:
+    """A CALayer. ``pos`` is the position of the anchor point in the parent, in points.
+
+    ``rotation`` is in degrees (state and loop values for ``transform.rotation.z``
+    are in radians, as Core Animation expects).
+    ``image`` is the name of an asset registered with :meth:`Document.asset`.
+    ``color`` is ``"r g b"`` or ``"r g b a"`` with components in 0..1.
+    ``group_opacity=False`` writes ``allowsGroupOpacity="0"``, which avoids an
+    off-screen render pass when the layer is translucent (see docs/PERFORMANCE.md).
+    """
+
+    tag = "CALayer"
+
+    def __init__(self, name, size, pos, image=None, opacity=1.0, scale=1.0, rotation=0.0, anchor=(0.5, 0.5),
+                 color=None, corner_radius=0.0, z=0.0, hidden=False, group_opacity=True, id=None):
+        self.name, self.size, self.pos, self.image = name, tuple(size), tuple(pos), image
+        self.opacity, self.scale, self.rotation, self.anchor = opacity, scale, rotation, tuple(anchor)
+        self.color, self.corner_radius, self.z, self.hidden, self.group_opacity = color, corner_radius, z, hidden, group_opacity
+        self.id = id
+        self.children: list[Layer] = []
+        self.loops: list[Loop] = []
+
+    def add(self, *layers):
+        self.children.extend(layers)
+        return self
+
+    def loop(self, key_path, values, duration, **kw):
+        if any(l.key_path == key_path for l in self.loops):
+            raise ValueError("%s already has a loop on %s" % (self.name, key_path))
+        self.loops.append(Loop(key_path, values, duration, **kw))
+        return self
+
+    def walk(self):
+        yield self
+        for c in self.children:
+            yield from c.walk()
+
+    # -- serialization
+    def _attrs(self):
+        a = []
+        if self.id:
+            a.append('id="%s"' % self.id)
+        a += self._extra_attrs()
+        a += ['allowsEdgeAntialiasing="1"', 'allowsGroupOpacity="%d"' % (1 if self.group_opacity else 0)]
+        if self.anchor != (0.5, 0.5):
+            a.append('anchorPoint="%s %s"' % (num(self.anchor[0]), num(self.anchor[1])))
+        a += ['bounds="0 0 %s %s"' % (num(self.size[0]), num(self.size[1])), 'contentsFormat="RGBA8"', 'cornerCurve="circular"']
+        if self.corner_radius:
+            a.append('cornerRadius="%s"' % num(self.corner_radius))
+        a += ['hidden="%d"' % (1 if self.hidden else 0), 'name="%s"' % _esc(self.name)]
+        if self.opacity != 1.0:
+            a.append('opacity="%s"' % num(self.opacity))
+        a.append('position="%s %s"' % (num(self.pos[0]), num(self.pos[1])))
+        tr = []
+        if self.rotation:
+            tr.append("rotate(%sdeg)" % num(self.rotation))
+        if self.scale != 1.0:
+            tr.append("scale(%s, %s, 1)" % (num(self.scale), num(self.scale)))
+        if tr:
+            a.append('transform="%s"' % " ".join(tr))
+        if self.z:
+            a.append('zPosition="%s"' % num(self.z))
+        return a
+
+    def _extra_attrs(self):
+        return []
+
+    def _extra_xml(self, pad):
+        return []
+
+    def xml(self, ind=0):
+        p = "  " * ind
+        o = [p + "<%s %s>" % (self.tag, " ".join(self._attrs()))]
+        if self.color:
+            o.append(p + '  <backgroundColor value="%s"/>' % self.color)
+        if self.image:
+            o.append(p + '  <contents type="CGImage" src="assets/%s"/>' % urllib.parse.quote(self.image))
+        o += self._extra_xml(p + "  ")
+        if self.children:
+            o.append(p + "  <sublayers>")
+            for c in self.children:
+                o += c.xml(ind + 2)
+            o.append(p + "  </sublayers>")
+        if self.loops:
+            o.append(p + "  <animations>")
+            for i, lp in enumerate(self.loops):
+                o += lp.xml(i, p + "    ")
+            o.append(p + "  </animations>")
+        o.append(p + "</%s>" % self.tag)
+        return o
+
+
+class Emitter(Layer):
+    """A CAEmitterLayer (particle system). EXPERIMENTAL: the built-in preview cannot
+    draw particles, so tune it on a device.
+
+    ``emitter_pos`` is in the layer's own coordinates (Core Animation's default is
+    (0, 0), i.e. the corner, which is rarely what you want - here it defaults to the
+    centre of the layer). ``cells`` is a list of dicts: ``{"image": "dot.png",
+    "birthRate": 2, "lifetime": 10, "velocity": 20, ...}``.
+    """
+
+    tag = "CAEmitterLayer"
+
+    def __init__(self, name, size, pos, cells, shape="rectangle", emitter_size=None, emitter_pos=None, render_mode=None, **kw):
+        super().__init__(name, size, pos, **kw)
+        self.shape, self.render_mode = shape, render_mode
+        self.emitter_size = emitter_size or self.size
+        self.emitter_pos = emitter_pos or (self.size[0] / 2, self.size[1] / 2)
+        for c in cells:
+            bad = set(c) - EMITTER_CELL_ATTRS - {"image", "name"}
+            if bad or "image" not in c:
+                raise ValueError("emitter cell needs 'image' and only known attributes; unknown: %s" % sorted(bad))
+        self.cells = cells
+
+    def _extra_attrs(self):
+        a = ['emitterPosition="%s %s"' % (num(self.emitter_pos[0]), num(self.emitter_pos[1])),
+             'emitterShape="%s"' % self.shape, 'emitterSize="%s %s"' % (num(self.emitter_size[0]), num(self.emitter_size[1]))]
+        if self.render_mode:
+            a.append('renderMode="%s"' % self.render_mode)
+        return a
+
+    def _extra_xml(self, pad):
+        o = [pad + "<emitterCells>"]
+        for i, c in enumerate(self.cells):
+            attrs = " ".join('%s="%s"' % (k, num(v)) for k, v in sorted(c.items()) if k not in ("image", "name"))
+            o.append(pad + '  <CAEmitterCell %s name="%s">' % (attrs, _esc(c.get("name", "Cell %d" % i))))
+            o.append(pad + '    <contents type="CGImage" src="assets/%s"/>' % urllib.parse.quote(c["image"]))
+            o.append(pad + "  </CAEmitterCell>")
+        o.append(pad + "</emitterCells>")
+        return o
+
+
+def _esc(s):
+    return str(s).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
+
+
+# --------------------------------------------------------------------------- document
+class Document:
+    """One ``.ca`` bundle: the Background, Floating or Foreground part of a wallpaper."""
+
+    def __init__(self, width, height, bg=None):
+        self.w, self.h, self.bg = width, height, bg
+        self.layers: list[Layer] = []
+        self.overrides = {s: {} for s in STATES}       # state -> {(layer id, keyPath): value}
+        self.anims = {}                                # (layer id, keyPath) -> Spring | Basic
+        self.transition = Spring()                     # default for this document
+        self.assets: dict[str, bytes] = {}
+        self._n = 0
+
+    def add(self, *layers):
+        self.layers.extend(layers)
+        return self
+
+    def asset(self, name, data: bytes):
+        """Register an image file (PNG/JPEG bytes) and return its name."""
+        if "/" in name or "\\" in name:
+            raise ValueError("asset names must be plain file names")
+        self.assets[name] = data
+        return name
+
+    def state(self, layer, key_path, locked, unlock, sleep, transition=None):
+        """Give one property of a layer a value in each of the three states."""
+        if key_path not in STATE_KEYPATHS:
+            raise ValueError("unsupported state keyPath %r (supported: %s)" % (key_path, sorted(STATE_KEYPATHS)))
+        if any(l.key_path == key_path for l in layer.loops):
+            raise ValueError("%s: %s is already driven by a loop; put the loop on a child layer" % (layer.name, key_path))
+        if layer.id is None:
+            self._n += 1
+            layer.id = "#%d" % self._n
+        for s, v in zip(STATES, (locked, unlock, sleep)):
+            self.overrides[s][(layer.id, key_path)] = v
+        if transition is not None:
+            self.anims[(layer.id, key_path)] = transition
+
+    def walk(self):
+        for l in self.layers:
+            yield from l.walk()
+
+    def check(self):
+        """Raise ValueError for problems that would produce a broken bundle."""
+        ids = [l.id for l in self.walk() if l.id]
+        if len(ids) != len(set(ids)):
+            raise ValueError("duplicate layer ids")
+        for l in self.walk():
+            imgs = [l.image] if l.image else []
+            imgs += [c["image"] for c in getattr(l, "cells", [])]
+            for im in imgs:
+                if im not in self.assets:
+                    raise ValueError("layer %r uses unknown asset %r" % (l.name, im))
+            for lp in l.loops:
+                if l.id and (l.id, lp.key_path) in self.overrides["Locked"]:
+                    raise ValueError("%s: %s is driven by both a loop and a state" % (l.name, lp.key_path))
+        for tid, _ in self.overrides["Locked"]:
+            if tid not in ids:
+                raise ValueError("state refers to layer %s which is not in this document" % tid)
+
+    def caml(self) -> str:
+        self.check()
+        o = ['<?xml version="1.0" encoding="UTF-8"?>', "", '<caml xmlns="%s">' % NS,
+             '  <CALayer allowsEdgeAntialiasing="1" allowsGroupOpacity="1" bounds="0 0 %s %s" contentsFormat="RGBA8" '
+             'cornerCurve="circular" geometryFlipped="1" hidden="0" name="Root Layer" position="%s %s">'
+             % (num(self.w), num(self.h), num(self.w / 2), num(self.h / 2))]
+        if self.bg:
+            o.append('    <backgroundColor value="%s"/>' % self.bg)
+        if self.layers:
+            o.append("    <sublayers>")
+            for l in self.layers:
+                o += l.xml(3)
+            o.append("    </sublayers>")
+        o += ["    <scriptComponents/>", "    <states>"]
+        for s in STATES:
+            ov = self.overrides[s]
+            o.append('      <LKState name="%s">' % s)
+            if ov:
+                o.append("        <elements>")
+                for (tid, kp), v in ov.items():
+                    o += ['          <LKStateSetValue targetId="%s" keyPath="%s">' % (tid, kp),
+                          '            <value type="%s" value="%s"/>' % typed(v), "          </LKStateSetValue>"]
+                o.append("        </elements>")
+            else:
+                o.append("        <elements/>")
+            o.append("      </LKState>")
+        o += ["    </states>", "    <stateTransitions>"]
+        keys = list(self.overrides["Locked"])
+        for f, t in TRANSITIONS:
+            o.append('      <LKStateTransition fromState="%s" toState="%s">' % (f, t))
+            if keys:
+                o.append("        <elements>")
+                for tid, kp in keys:
+                    o += ['          <LKStateTransitionElement key="%s" targetId="%s">' % (kp, tid),
+                          "            " + self.anims.get((tid, kp), self.transition).xml(kp), "          </LKStateTransitionElement>"]
+                o.append("        </elements>")
+            else:
+                o.append("        <elements/>")
+            o.append("      </LKStateTransition>")
+        o += ["    </stateTransitions>", "  </CALayer>", "</caml>"]
+        return "\n".join(o) + "\n"
+
+    def index_xml(self) -> str:
+        return INDEX_XML.replace("{W}", num(self.w)).replace("{H}", num(self.h))
+
+
+ASSET_MANIFEST = ('<?xml version="1.0" encoding="UTF-8"?>\n\n<caml xmlns="%s">\n  <MicaAssetManifest>\n'
+                  '    <modules type="NSArray"/>\n  </MicaAssetManifest>\n</caml>\n' % NS)
+
+_IDX = [("assetManifest", "<string>assetManifest.caml</string>"), ("documentHeight", "<real>{H}</real>"),
+        ("documentResizesToView", "<false/>"), ("documentWidth", "<real>{W}</real>"),
+        ("dynamicGuidesEnabled", "<true/>"), ("geometryFlipped", "<false/>"), ("guidesEnabled", "<true/>"),
+        ("interactiveMouseEventsEnabled", "<true/>"), ("interactiveShowsCursor", "<true/>"),
+        ("interactiveTouchEventsEnabled", "<false/>"), ("loopEnd", "<real>+infinity</real>"),
+        ("loopStart", "<real>0.0</real>"), ("loopingEnabled", "<true/>"), ("multitouchDisablesMouse", "<false/>"),
+        ("multitouchEnabled", "<false/>"), ("plugins", "<array/>"), ("presentationMouseEventsEnabled", "<true/>"),
+        ("presentationShowsCursor", "<true/>"), ("presentationTouchEventsEnabled", "<false/>"),
+        ("rootDocument", "<string>main.caml</string>"), ("savesWindowFrame", "<false/>"),
+        ("scalesToFitInPlayer", "<true/>"), ("showsTouches", "<true/>"), ("snappingEnabled", "<true/>"),
+        ("timelineMarkers", "<string>[(null)]</string>"), ("touchesColor", "<string>1 1 0 0.8</string>"),
+        ("unitsInPixelsInPlayer", "<false/>")]
+INDEX_XML = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+             '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n'
+             + "".join("\t<key>%s</key>\n\t%s\n" % kv for kv in _IDX) + "</dict>\n</plist>\n")
