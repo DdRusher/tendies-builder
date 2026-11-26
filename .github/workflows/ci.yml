@@ -16,3 +16,5 @@ jobs:
       - run: pytest -q
       - run: python examples/orbit.py iphone orbit.tendies
       - run: python examples/daynight.py iphone-se daynight.tendies
+      - run: python examples/showcase.py iphone showcase.tendies
+      - run: python examples/gyro.py iphone gyro.tendies
