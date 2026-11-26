@@ -110,6 +110,8 @@ spinner = Layer("spinner", (28, 28), (W / 2, 740)).frames(frame_names, fps=8)   
 | `TransformLayer` | keeps children in 3D; with `perspective=` the `rotation_x` / `rotation_y` of children look real |
 | `LiquidGlass` | a glass pane that refracts what is behind it (**iOS 26+ only, experimental**; see [`examples/glass.py`](examples/glass.py)) |
 | `layer.filter(kind, value)` | `gaussianBlur`, `colorSaturate`, `colorContrast`, `colorBrightness`, `colorHueRotate`; animate via `filters.<kind>.<input>`. Also `CISepiaTone` (constant) |
+| `layer.mask(other)` | shows the layer only where `other` (a `Shape`, `Gradient` or image layer) is opaque; the mask can be animated |
+| `color_matrix(r, g, b, bias, alpha)` | the numbers for `layer.filter("colorMatrix", ...)`: greyscale, tints, channel swaps (constant) |
 | `blend=` | `"add"`, `"screen"`, `"multiply"`, `"overlay"`, ... (see `BLEND_MODES`) |
 | `border_width=`, `border_color=`, `clip=` | outline, and cutting children at the (rounded) bounds |
 | `layer.frames(images, fps=)` | a looping image sequence |
@@ -122,7 +124,9 @@ replicator, frame sequence, additive blend, border, rounded corners and animated
 One thing the preview does not show: a layer tilted with `rotation_x` / `rotation_y`
 really leans back, and its far half disappears behind the layers at depth 0. Give the
 `TransformLayer` a `z=` larger than that depth (the showcase does; this fix has not been
-re-checked on a device). `LiquidGlass` and `CISepiaTone` have not been tried on a device.
+re-checked on a device). `LiquidGlass`, `CISepiaTone`, masks and the colour matrix have not been tried on a device;
+[`examples/mask.py`](examples/mask.py) is built so that a glance at the phone tells which of
+the last two works.
 
 ## Gyro wallpapers (experimental)
 
@@ -197,8 +201,8 @@ Screen sizes: `iphone-se` 375×667, `iphone` 390×844, `iphone-pro` 393×852,
 
 ## Not supported (yet)
 
-Page-swipe effects (no mechanism for them is known), masks, mesh transforms,
-colour-matrix filters, text that shows live data, and
+Page-swipe effects (no mechanism for them is known), mesh transforms (no sample to
+learn the notation from), text that shows live data, and
 importing a video file directly (convert it to frames first, e.g. with ffmpeg).
 
 ## Development

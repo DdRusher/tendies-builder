@@ -291,6 +291,8 @@ class Renderer:
     def _draw(self, canvas, b, e, M, alpha, t, a, s, dt, parent_h, y_up, is_root=False):
         np = self.np
         tag = strip(e.tag)
+        if tag == "mask":
+            tag = e.get("type") or "CALayer"
         lid, name = e.get("id"), e.get("name")
         bx, by, w, h = _floats(e.get("bounds"), 4)
         px, py = _floats(e.get("position"), 2)
@@ -339,6 +341,12 @@ class Renderer:
             for inp in ("inputRadius", "inputAmount", "inputAngle"):
                 if f.get(inp) is not None:
                     fvals[(kind, inp)] = val("filters.%s.%s" % (f.get("name") or kind, inp), float(f.get(inp)))
+            if kind == "colorMatrix":
+                txt = (f.get("inputColorMatrix") or "").replace("matrix(", "").replace(")", "").replace(",", " ").split()
+                try:
+                    fvals[(kind, "inputColorMatrix")] = [float(x) for x in txt]
+                except ValueError:
+                    pass
         if lid and (lid, "hidden") in self._states[b.role].get(s, {}):
             hidden = float(self._states[b.role][s][(lid, "hidden")] or 0)
         an = e.find(q("animations"))
@@ -410,12 +418,13 @@ class Renderer:
             else:
                 self.skipped.add("blend mode " + comp.get("filter"))
         clip = e.get("masksToBounds") == "1" and kids and not is_root
-        known = [(k, f) for k, f in filters if k in ("gaussianBlur", "colorSaturate", "colorContrast", "colorBrightness", "colorHueRotate")]
+        known = [(k, f) for k, f in filters if k in ("gaussianBlur", "colorSaturate", "colorContrast", "colorBrightness", "colorHueRotate", "colorMatrix")]
+        mask_el = e.find(q("mask")) if not is_root else None
         for k, _ in filters:
             if k not in [x for x, _ in known]:
                 self.skipped.add("filter %s" % k)
         group = op < 0.999 and e.get("allowsGroupOpacity") != "0" and (len(kids) + (1 if has_own else 0)) >= 2 and not is_root
-        if group or known or blend or clip:
+        if group or known or blend or clip or mask_el is not None:
             tmp = self.Image.new("RGBA", (self.W, self.H), (0, 0, 0, 0))
             self._own(tmp, b, e, tag, src, bg, colors, extra, L, w, h, 1.0, y_up)
             if clip:
@@ -426,6 +435,11 @@ class Renderer:
                 self._kids(tmp, b, e, tag, kids, L, 1.0, t, a, s, dt, w, h, child_y_up)
             for kind, _ in known:
                 tmp = self._filter(tmp, kind, fvals, L)
+            if mask_el is not None:
+                from PIL import ImageChops
+                mk = self.Image.new("RGBA", (self.W, self.H), (0, 0, 0, 0))
+                self._draw(mk, b, mask_el, L, 1.0, t, a, s, dt, h, child_y_up)
+                tmp.putalpha(ImageChops.multiply(tmp.getchannel("A"), mk.getchannel("A")))
             self._composite(canvas, tmp, op * alpha, blend)
             return
         alpha *= op
@@ -693,6 +707,14 @@ class Renderer:
             if r <= 0.05:
                 return img
             return img.convert("RGBa").filter(ImageFilter.GaussianBlur(r)).convert("RGBA")   # premultiplied: no dark fringes
+        if kind == "colorMatrix":
+            mtx = fvals.get((kind, "inputColorMatrix"))
+            if not mtx or len(mtx) != 20:
+                return img
+            mtx = np.array(mtx, dtype=np.float32).reshape(4, 5)
+            arr = np.asarray(img, dtype=np.float32) / 255.0
+            res = arr @ mtx[:, :4].T + mtx[:, 4]
+            return self.Image.fromarray((np.clip(res, 0, 1) * 255 + 0.5).astype(np.uint8), "RGBA")
         amt = fvals.get((kind, "inputAmount"))
         alpha_ch = img.getchannel("A")
         rgb = img.convert("RGB")

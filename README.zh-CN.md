@@ -107,6 +107,8 @@ spinner = Layer("spinner", (28, 28), (W / 2, 740)).frames(frame_names, fps=8)   
 | `TransformLayer` | 让子图层保持在 3D 空间里；配合 `perspective=`，子图层的 `rotation_x` / `rotation_y` 才有立体感 |
 | `LiquidGlass` | 会折射背后内容的玻璃面板（**仅 iOS 26+，实验性**；见 [`examples/glass.py`](examples/glass.py)） |
 | `layer.filter(种类, 数值)` | `gaussianBlur`、`colorSaturate`、`colorContrast`、`colorBrightness`、`colorHueRotate`；用 `filters.<种类>.<参数>` 做动画。另有 `CISepiaTone`（只能是固定值） |
+| `layer.mask(另一个图层)` | 蒙版：只在另一个图层（`Shape`、`Gradient` 或图片图层）不透明的地方显示本图层；蒙版本身可以做动画 |
+| `color_matrix(r, g, b, bias, alpha)` | 生成 `layer.filter("colorMatrix", ...)` 用的数字：灰度、染色、通道互换（只能是固定值） |
 | `blend=` | `"add"`、`"screen"`、`"multiply"`、`"overlay"` 等（见 `BLEND_MODES`） |
 | `border_width=`、`border_color=`、`clip=` | 描边，以及按（圆角）边界裁剪子图层 |
 | `layer.frames(图片列表, fps=)` | 循环播放的序列帧 |
@@ -117,8 +119,9 @@ CAPlayground 的导出逻辑和社区壁纸里的实例，预览也能画出来�
 上，这个示例的渐变、形状、文字、复制图层、序列帧、叠加混合、描边、圆角和模糊动画都
 显示出来了。有一点预览体现不出来：用 `rotation_x` / `rotation_y` 倾斜的图层是真的向后
 倒的，它靠后的一半会被深度为 0 的图层挡住。给 `TransformLayer` 设一个大于这段深度的
-`z=` 即可（示例里已经这样做，但这个修正还没有在真机上复查）。`LiquidGlass` 和
-`CISepiaTone` 没有在真机上试过。
+`z=` 即可（示例里已经这样做，但这个修正还没有在真机上复查）。`LiquidGlass`、
+`CISepiaTone`、蒙版和颜色矩阵没有在真机上试过；[`examples/mask.py`](examples/mask.py)
+特意做成在手机上看一眼就能分辨后两者是否生效。
 
 ## 陀螺仪壁纸（实验性）
 
@@ -192,7 +195,7 @@ tendies new      my_wallpaper.py [--device iphone-se]
 
 ## 暂不支持
 
-翻页特效（目前不知道有任何实现机制）、蒙版、网格变形、颜色矩阵滤镜、显示实时数据的文字，以及直接导入视频文件（请先用 ffmpeg 等工具拆成
+翻页特效（目前不知道有任何实现机制）、网格变形（没有可参照的样本）、显示实时数据的文字，以及直接导入视频文件（请先用 ffmpeg 等工具拆成
 图片帧）。
 
 ## 开发

@@ -13,7 +13,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from tendies_builder import (Gradient, GyroWallpaper, Layer, LiquidGlass, Path, Replicator, Shape, Tendies, Text,  # noqa: E402
-                             TransformLayer, Wallpaper, lint, validate)
+                             TransformLayer, Wallpaper, color_matrix, lint, validate)
 from tendies_builder.model import NS  # noqa: E402
 from test_builder import tiny_png  # noqa: E402
 
@@ -321,3 +321,37 @@ def test_liquid_glass_and_sepia(tmp_path):
     from tendies_builder.preview import Renderer
     rd = Renderer(out, scale=1)
     assert rd.render("Locked", 0).size[0] > 0 and "glass refraction" in rd.skipped
+
+
+def test_mask_and_color_matrix(tmp_path):
+    wp, bg, out = new(tmp_path)
+    lum = (0.2, 0.7, 0.1)
+    grey = Layer("grey", (375, 667), (187.5, 333.5), color="1 0 0").filter("colorMatrix", color_matrix(lum, lum, lum))
+    hole = Shape("hole", (200, 200), (187.5, 333.5), Path.ellipse(100, 100, 100), fill="1 1 1")
+    blue = Layer("blue", (375, 667), (187.5, 333.5), color="0 0 1").mask(hole)
+    bg.add(grey, blue)
+    bg.state(hole, "transform.scale.xy", 1.0, 4.0, 0.0)             # a mask is a state target like any layer
+    assert color_matrix() == [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0]
+    with pytest.raises(ValueError):
+        Layer("x", (1, 1), (0, 0)).filter("colorMatrix", [1, 2, 3])
+    with pytest.raises(ValueError):
+        Layer("y", (1, 1), (0, 0)).mask(Layer("m", (1, 1), (0, 0)).add(Layer("c", (1, 1), (0, 0))))
+    r = root_of(bg)
+    b = find(r, "blue")
+    mk = b.find(q("mask"))
+    assert mk is not None and mk.get("type") == "CAShapeLayer" and mk.get("name") == "hole" and mk.get("path")
+    assert mk.get("id") and list(b).index(mk) == 1                  # after backgroundColor, before anything else
+    f = find(r, "grey").find(q("filters"))[0]
+    assert f.get("filter") == "colorMatrix" and f.get("inputColorMatrix").startswith("matrix(0.2 0.7 0.1 0 0 ")
+    wp.save(out)
+    assert validate(out, strict=True).ok
+    assert any("masked" in line for line in lint(out).info)
+    from tendies_builder.preview import Renderer
+    rd = Renderer(out, scale=1)
+    im = rd.render("Locked", 0).convert("RGB")
+    cr, cg, cb = im.getpixel((187, 333))                             # inside the hole: the blue copy
+    er, eg, eb = im.getpixel((20, 20))                               # outside: red turned grey (0.2)
+    assert cb > 200 and cr < 30
+    assert abs(er - 51) <= 3 and abs(er - eg) <= 2 and abs(er - eb) <= 2
+    im = rd.render("Unlock", 0).convert("RGB")
+    assert im.getpixel((20, 20))[2] > 200                            # the mask has grown over the corner

@@ -146,6 +146,11 @@ Any layer can also carry:
 </CALayer>
 ```
 
+* A mask is a child element `<mask type="CAShapeLayer" ...>` carrying the attributes and
+  children of a layer of that class, placed before `<sublayers>`. It lives in the
+  masked layer's coordinate space and only its alpha counts. (Seen with
+  `CAShapeLayer`; other classes are written the same way by this tool but have no
+  sample behind them.)
 * Colours are `value="r g b"` plus an optional `opacity`, either as an attribute pair
   on a child element (as above) or, without alpha, as a plain attribute.
 * Blend modes seen in the wild: `plusL` (additive), `screenBlendMode`,
@@ -153,7 +158,9 @@ Any layer can also carry:
   `sourceAtop`. CAPlayground offers the full CSS-like list (`multiplyBlendMode`, ...).
 * Filters seen in the wild: `gaussianBlur` (`inputRadius`), `colorSaturate`,
   `colorContrast`, `colorBrightness` (`inputAmount`), `colorHueRotate` (`inputAngle`,
-  radians), `colorMatrix` (`inputColorMatrix`). CAPlayground also writes a sepia tone as
+  radians), `colorMatrix` (`inputColorMatrix="matrix(20 numbers)"`: four rows, for
+  the new red, green, blue and alpha, each `r g b a bias`; the identity is
+  `matrix(1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0)`). CAPlayground also writes a sepia tone as
   `<CIFilter filter="CISepiaTone" ...><inputIntensity type="real" value="0.6"/></CIFilter>`. A filter input is addressed as
   `filters.<name>.<input>` in states and animations.
 

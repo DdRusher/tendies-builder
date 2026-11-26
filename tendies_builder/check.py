@@ -299,6 +299,8 @@ def lint(path) -> Report:
                                           % (role, name, f.get("inputRadius")))
                 if fl is not None and e.find(q("animations")) is not None:
                     r.info.append("%s: layer %r combines filters with a looping animation" % (role, name))
+                if e.find(q("mask")) is not None:
+                    r.info.append("%s: layer %r is masked; it is rendered off-screen first" % (role, name))
                 if strip(e.tag) == "CABackdropLayer":
                     r.info.append("%s: layer %r is a backdrop (liquid glass) layer; it needs iOS 26 or later" % (role, name))
                 # 6. replicators multiply everything below them

@@ -19,3 +19,4 @@ jobs:
       - run: python examples/showcase.py iphone showcase.tendies
       - run: python examples/gyro.py iphone gyro.tendies
       - run: python examples/glass.py iphone glass.tendies
+      - run: python examples/mask.py iphone mask.tendies

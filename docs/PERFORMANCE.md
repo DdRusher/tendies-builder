@@ -73,3 +73,6 @@ long frame sequence.
   loop of ordinary property animations instead.
 * **Text layers** are rasterised once and then behave like an image.
 * **3D** (`TransformLayer` with perspective) costs nothing extra by itself.
+* **Masks** make the masked layer render off-screen first, every frame anything inside
+  it or the mask moves. Keep the masked layer small, and prefer `clip=True` with
+  `corner_radius` when a rounded rectangle is all the mask would be.

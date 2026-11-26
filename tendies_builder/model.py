@@ -50,9 +50,23 @@ STATE_KEYPATHS = {
 }
 #: CAFilter name -> the input a single number controls
 FILTERS = {"gaussianBlur": "inputRadius", "colorSaturate": "inputAmount", "colorContrast": "inputAmount",
-           "colorBrightness": "inputAmount", "colorHueRotate": "inputAngle", "CISepiaTone": "inputIntensity"}
-#: the sepia filter is a CIFilter with a child element; it is written as a constant only
-FILTER_KEYPATHS = {"filters.%s.%s" % kv for kv in FILTERS.items() if kv[0] != "CISepiaTone"}
+           "colorBrightness": "inputAmount", "colorHueRotate": "inputAngle", "CISepiaTone": "inputIntensity",
+           "colorMatrix": "inputColorMatrix"}
+#: the sepia filter (a CIFilter with a child element) and the colour matrix are written as constants only
+FILTER_KEYPATHS = {"filters.%s.%s" % kv for kv in FILTERS.items() if kv[0] not in ("CISepiaTone", "colorMatrix")}
+
+
+def color_matrix(r=(1, 0, 0), g=(0, 1, 0), b=(0, 0, 1), bias=(0, 0, 0), alpha=1.0):
+    """The 20 numbers of a ``colorMatrix`` filter: each output channel as a mix of the
+    input channels. ``r``, ``g``, ``b`` are the (red, green, blue) weights that make up
+    the new red, green and blue; ``bias`` is added to each (0..1); ``alpha`` scales
+    opacity. The defaults change nothing. Greyscale, for example::
+
+        lum = (0.2126, 0.7152, 0.0722)
+        layer.filter("colorMatrix", color_matrix(lum, lum, lum))
+    """
+    rows = [tuple(r) + (0, bias[0]), tuple(g) + (0, bias[1]), tuple(b) + (0, bias[2]), (0, 0, 0, alpha, 0)]
+    return [float(v) for row in rows for v in row]
 #: keyPaths whose values are colours ("r g b" / "r g b a") instead of numbers
 COLOR_KEYPATHS = {"backgroundColor", "fillColor", "strokeColor"}
 STATE_KEYPATHS |= {"transform.rotation.x", "transform.rotation.y", "borderWidth", "backgroundColor",
@@ -324,11 +338,13 @@ class Layer:
         self.children: list[Layer] = []
         self.loops: list[Loop] = []
         self.filters: list[tuple] = []
+        self.mask_layer = None
 
     def filter(self, kind, value):
         """Add a CAFilter: ``gaussianBlur`` (radius in points), ``colorSaturate``,
         ``colorContrast``, ``colorBrightness`` (amounts; 1, 1 and 0 are neutral) or
-        ``colorHueRotate`` (radians), or ``CISepiaTone`` (intensity 0..1, constant only). Filters need an off-screen pass and a blur is the
+        ``colorHueRotate`` (radians), or ``CISepiaTone`` (intensity 0..1, constant only), or ``colorMatrix`` (20 numbers, see
+        :func:`color_matrix`; constant only). Filters need an off-screen pass and a blur is the
         most expensive thing a wallpaper can do: blur the image file instead when the
         radius never changes. Animate one with the keyPath ``filters.<kind>.<input>``.
         """
@@ -336,7 +352,25 @@ class Layer:
             raise ValueError("unsupported filter %r (supported: %s)" % (kind, sorted(FILTERS)))
         if any(k == kind for k, _ in self.filters):
             raise ValueError("%s already has a %s filter" % (self.name, kind))
+        if kind == "colorMatrix":
+            value = [float(v) for v in value]
+            if len(value) != 20:
+                raise ValueError("a colorMatrix needs 20 numbers (4 rows of r g b a bias)")
         self.filters.append((kind, value))
+        return self
+
+    def mask(self, layer):
+        """Show this layer (and its children) only where ``layer`` is opaque.
+
+        The mask is positioned like a child, in this layer's own coordinates. Its
+        colour does not matter, only its alpha: a :class:`Shape` gives a hard-edged
+        cut-out, a :class:`Gradient` or an image with soft alpha gives a soft one.
+        The mask can be animated with states and loops like any other layer. A masked
+        layer needs an off-screen render pass (see docs/PERFORMANCE.md).
+        """
+        if layer.children or layer.mask_layer:
+            raise ValueError("a mask cannot have children or a mask of its own")
+        self.mask_layer = layer
         return self
 
     def frames(self, images, duration=None, fps=None, autoreverses=False):
@@ -371,6 +405,8 @@ class Layer:
 
     def walk(self):
         yield self
+        if self.mask_layer:
+            yield self.mask_layer
         for c in self.children:
             yield from c.walk()
 
@@ -435,10 +471,19 @@ class Layer:
                     o += [p + '    <CIFilter filter="CISepiaTone" name="CISepiaTone" enabled="true">',
                           p + '      <inputIntensity type="real" value="%s"/>' % num(v), p + "    </CIFilter>"]
                     continue
+                if kind == "colorMatrix":
+                    o.append(p + '    <CAFilter filter="colorMatrix" name="colorMatrix" inputColorMatrix="matrix(%s)"/>'
+                             % " ".join(num(x) for x in v))
+                    continue
                 extra = ' inputQuality="default" inputHardEdges="0"' if kind == "gaussianBlur" else ""
                 o.append(p + '    <CAFilter filter="%s" name="%s" %s="%s"%s/>' % (kind, kind, FILTERS[kind], num(v), extra))
             o.append(p + "  </filters>")
         o += self._extra_xml(p + "  ")
+        if self.mask_layer:
+            mx = self.mask_layer.xml(ind + 1)
+            mx[0] = mx[0].replace("<%s " % self.mask_layer.tag, '<mask type="%s" ' % self.mask_layer.tag, 1)
+            mx[-1] = p + "  </mask>"
+            o += mx
         if self.children:
             o.append(p + "  <sublayers>")
             for c in self.children:

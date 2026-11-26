@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tendies-builder"
-version = "0.4.0"
+version = "0.5.0"
 description = "Write, inspect, check and preview .tendies animated wallpapers for iOS PosterBoard"
 readme = "README.md"
 requires-python = ">=3.9"
